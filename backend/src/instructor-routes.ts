@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { supabaseRest } from './supabase.js';
 import { loadBookingDetails, bookingMessage, inAppMessage, type BookingEvent } from './notify.js';
 import { periodRange } from './analytics-routes.js';
-import { sendBookingNotification } from './telegram.js';
+import { sendBookingNotification, tgUserChat } from './telegram.js';
 import type { TelegramWebAppUser } from './telegram.js';
 import { q, toProfile, findUserByTelegram, instructorProfileForUser, notifyUser } from './identity.js';
 import { completeSchoolReceipt, isSchoolReceiptCode } from './school-receipt.js';
@@ -78,7 +78,7 @@ export async function notifyBookingStatus(booking: any, status: NotifyStatus) {
     }))[0];
     const token = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
     const miniAppUrl = String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || '');
-    if (token && Number.isSafeInteger(Number(u?.telegram_id))) {
+    if (token && tgUserChat(u?.telegram_id) !== null) {
       await sendBookingNotification(token, Number(u.telegram_id), msg.full, miniAppUrl, '📱 Ilovani ochish');
     }
   } catch (e) {
@@ -163,6 +163,9 @@ export async function registerInstructorRoutes(
       const id = String((request.params as any).id);
       const booking = await getOwnedBooking(id, String(instructor.id));
       if (!booking) return reply.code(404).send({ ok: false, error: 'Bron topilmadi yoki bu instruktorga biriktirilmagan' });
+      /* Vaqti tugagan darsni server o'zi yopgan bo'ladi — instruktor keyin
+         «Yakunlash»ni bossa xato emas, dars allaqachon yakunlangan. */
+      if (String(booking.status) === 'completed') return { ok: true, booking, already: true };
       const rows = await supabaseRest<any[]>('rpc/instructor_mark_departed', { method: 'POST', body: JSON.stringify({ p_booking_id: id, p_instructor_id: instructor.id }) });
       const updated = Array.isArray(rows) ? rows[0] : rows;
       await notifyBookingStatus(updated || booking, 'completed');

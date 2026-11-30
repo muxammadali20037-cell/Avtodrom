@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { supabaseRest } from './supabase.js';
-import { sendBookingNotification } from './telegram.js';
+import { sendBookingNotification, tgUserChat } from './telegram.js';
 
 const COOKIE = 'avtodrom_admin_session';
 const TTL = 60 * 60 * 12;
@@ -112,7 +112,7 @@ async function notifyStatus(booking: any, status: string) {
     const customer = booking?.customer;
     const token = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
     const url = String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || 'https://avtodrom.vercel.app/');
-    if (token && Number.isSafeInteger(Number(customer?.telegram_id))) {
+    if (token && tgUserChat(customer?.telegram_id) !== null) {
       const labels: Record<string,string> = { confirmed: 'Tasdiqlandi', rejected: 'Rad etildi', cancelled: 'Bekor qilindi', in_progress: 'Jarayonda', completed: 'Tugadi', no_show: 'Kelmagan' };
       await sendBookingNotification(token, Number(customer.telegram_id), `🚗 AVTODROM\n\nBron holati: ${labels[status] || status}`, url, '🚗 Panelni ochish');
     }

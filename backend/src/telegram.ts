@@ -93,12 +93,31 @@ export const sendCustomerStart = (token: string, chatId: number, miniAppUrl: str
 export const sendInstructorStart = (token: string, chatId: number, miniAppUrl: string) => sendMiniAppStart(token, chatId, miniAppUrl, 'instructor');
 export const sendAdminStart = (token: string, chatId: number, miniAppUrl: string) => sendMiniAppStart(token, chatId, miniAppUrl, 'admin');
 
+/** Shaxsiy chat id: musbat butun son. Telegram'siz mijozda (kassada yozilgan)
+    telegram_id null — Number(null) = 0 bo'lib, «chat not found» xatosi chiqardi. */
+export function tgUserChat(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** Foydalanuvchi holati (botni boshlamagan, bloklagan, o'chirilgan) — dastur xatosi emas */
+export const isTelegramUserGone = (e: unknown) =>
+  /chat not found|bot was blocked|user is deactivated|bot can't initiate|have no rights to send/i.test(String((e as any)?.message || e || ''));
+
 export async function sendBookingNotification(token: string, chatId: number, text: string, miniAppUrl?: string, buttonText = '📱 Ilovani ochish') {
-  return telegramApi(token, 'sendMessage', {
-    chat_id: chatId,
-    text,
-    ...(miniAppUrl ? { reply_markup: { inline_keyboard: [[{ text: buttonText, web_app: { url: miniAppUrl } }]] } } : {}),
-  });
+  const chat = tgUserChat(chatId);
+  if (!token || chat === null) return null;
+  try {
+    return await telegramApi(token, 'sendMessage', {
+      chat_id: chat,
+      text,
+      ...(miniAppUrl ? { reply_markup: { inline_keyboard: [[{ text: buttonText, web_app: { url: miniAppUrl } }]] } } : {}),
+    });
+  } catch (e) {
+    if (isTelegramUserGone(e)) { console.warn(`Telegram ${chat}: ${(e as any)?.message || e}`); return null; }
+    throw e;
+  }
 }
 
 type Update = { update_id: number; message?: { chat: { id: number }; text?: string } };

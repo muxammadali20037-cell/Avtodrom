@@ -2,7 +2,7 @@ import { currentActor } from './actor-context.js';
 import type { FastifyInstance } from 'fastify';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { supabaseRest, supabaseRestPaged } from './supabase.js';
-import { sendBookingNotification } from './telegram.js';
+import { sendBookingNotification, tgUserChat } from './telegram.js';
 import { loadBookingDetails, bookingMessage, inAppMessage, type BookingEvent } from './notify.js';
 import {
   authenticateStaff, assertRole, hashPassword, ForbiddenError,
@@ -311,7 +311,7 @@ async function notifyCustomer(booking: any, event: BookingEvent, extra: string) 
       query: `?id=eq.${q(String(booking.customer_id))}&select=telegram_id&limit=1`,
     }))[0];
     const token = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
-    if (token && Number.isSafeInteger(Number(u?.telegram_id))) {
+    if (token && tgUserChat(u?.telegram_id) !== null) {
       await sendBookingNotification(token, Number(u.telegram_id), full,
         String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || ''), '📱 Ilovani ochish');
     }
@@ -1332,7 +1332,7 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
         }).catch(() => {});
         const cu = (await safe<any>('users', `?id=eq.${q(String(old.customer_id))}&select=telegram_id`))[0];
         const cToken = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
-        if (cToken && Number.isSafeInteger(Number(cu?.telegram_id))) {
+        if (cToken && tgUserChat(cu?.telegram_id) !== null) {
           await sendBookingNotification(cToken, Number(cu.telegram_id), cMsg.full,
             String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || ''), '📱 Ilovani ochish');
         }
@@ -1341,7 +1341,7 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
           const ip = (await safe<any>('instructor_profiles', `?id=eq.${q(String(old.instructor_id))}&select=user_id`))[0];
           const iu = ip?.user_id ? (await safe<any>('users', `?id=eq.${q(String(ip.user_id))}&select=telegram_id`))[0] : null;
           const iToken = String(process.env.INSTRUCTOR_BOT_TOKEN || process.env.TELEGRAM_INSTRUCTOR_BOT_TOKEN || '');
-          if (iToken && Number.isSafeInteger(Number(iu?.telegram_id))) {
+          if (iToken && tgUserChat(iu?.telegram_id) !== null) {
             const iMsg = bookingMessage(updated, ev, 'instructor', d);
             await sendBookingNotification(iToken, Number(iu.telegram_id), iMsg.full,
               String(process.env.INSTRUCTOR_MINI_APP_URL || ''), '👨‍🏫 Instruktor paneli');

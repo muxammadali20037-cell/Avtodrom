@@ -259,6 +259,28 @@ describe('Chekdagi vaqt tugasa — dars o‘zi yopiladi', () => {
   });
 });
 
+describe('Instruktor ilovasi: xatosiz yopilish (30.11)', () => {
+  it('Telegram’siz mijoz (kassa) — dars yopilganda chat 0 ga xabar ketmaydi', async () => {
+    h.db.users.find((u: any) => u.id === 'u-cust').telegram_id = null;   // bazada shunday saqlanadi
+    const { id, code } = paidBooking({ ins: 'ip-a', minutes: 60 });
+    await A('POST', '/api/instructor/scan/start', { code });
+    const before = h.tgCalls.length;
+    await finishDueLessons(Date.parse(bk(id).arrived_at) + 61 * 60000);
+    expect(bk(id).status).toBe('completed');
+    const sent = h.tgCalls.slice(before).filter((c) => c.method === 'sendMessage');
+    expect(sent.some((c) => !(Number(c.body?.chat_id) > 0))).toBe(false);
+  });
+  it('server o‘zi yopgan darsda «Yakunlash» bosilsa — xato emas', async () => {
+    const { id, code } = paidBooking({ ins: 'ip-a', minutes: 60 });
+    await A('POST', '/api/instructor/scan/start', { code });
+    Object.assign(bk(id), { status: 'completed', departed_at: new Date().toISOString() });
+    const r = await A('POST', `/api/instructor/bookings/${id}/departed`, {});
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, already: true });
+    expect(bk(id).status).toBe('completed');
+  });
+});
+
 describe('Hisobot — urilgan chek bo‘yicha', () => {
   async function scenario() {
     const x1 = paidBooking({ ins: 'ip-a', amount: 250000 });                  // A o'zi uradi

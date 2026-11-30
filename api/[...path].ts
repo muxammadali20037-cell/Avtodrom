@@ -7,7 +7,7 @@ async function notifyAdminsOnBooking(body: any) {
   try {
     const admins = await supabaseRest<any[]>('users', { query: '?role=eq.admin&is_active=eq.true&is_blocked=eq.false&select=telegram_id&limit=20' });
     const id = String(body.booking.id).slice(0, 8);
-    await Promise.all(admins.filter(a => Number.isSafeInteger(Number(a.telegram_id))).map(a => fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    await Promise.all(admins.filter(a => Number(a.telegram_id) > 0 && Number.isSafeInteger(Number(a.telegram_id))).map(a => fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: Number(a.telegram_id), text: `📋 AVTODROM\n\nYangi bron #${id}\nAdmin panelda tekshirib tasdiqlang.`, reply_markup: { inline_keyboard: [[{ text: '👨‍💼 Admin panel', web_app: { url: String(process.env.ADMIN_MINI_APP_URL || 'https://avtodrom.vercel.app/admin') } }]] } }),
     }).catch(() => null)));

@@ -13,7 +13,7 @@ import {
   PACKAGE_MINUTES, loadPackagePrices, packagePriceOf, parseSessions, createPackage, packagesFor, durText,
   type PackageRecord,
 } from './packages.js';
-import { sendBookingNotification } from './telegram.js';
+import { sendBookingNotification, tgUserChat } from './telegram.js';
 import { autoConfirmOn, autoConfirmedUntouched, paidBookingIds, canCancelNow } from './booking-auto.js';
 import { notifyAdmins, notifyAdminsNewBooking, notifyAdminsBookingClosed, escHtml } from './admin-notify.js';
 import type { TelegramWebAppUser } from './telegram.js';
@@ -188,7 +188,7 @@ async function notifyBookingParties(booking: any, event: BookingEvent) {
     const customer = await telegramOf(booking?.customer_id);
     const cToken = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
     const cUrl = String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || '');
-    if (cToken && Number.isSafeInteger(Number(customer?.telegram_id))) {
+    if (cToken && tgUserChat(customer?.telegram_id) !== null) {
       await sendBookingNotification(cToken, Number(customer.telegram_id), cMsg.full, cUrl, '📱 Ilovani ochish');
     }
 
@@ -203,7 +203,7 @@ async function notifyBookingParties(booking: any, event: BookingEvent) {
       const instructor = await telegramOf(instructorUserId);
       const iToken = String(process.env.INSTRUCTOR_BOT_TOKEN || process.env.TELEGRAM_INSTRUCTOR_BOT_TOKEN || '');
       const iUrl = String(process.env.INSTRUCTOR_MINI_APP_URL || '');
-      if (iToken && Number.isSafeInteger(Number(instructor?.telegram_id))) {
+      if (iToken && tgUserChat(instructor?.telegram_id) !== null) {
         await sendBookingNotification(iToken, Number(instructor.telegram_id), iMsg.full, iUrl, '👨‍🏫 Instruktor paneli');
       }
     }
@@ -234,7 +234,7 @@ async function notifyPackageParties(bookings: any[], rec: PackageRecord) {
     const customer = await telegramOf(first.customer_id);
     const cToken = String(process.env.CUSTOMER_BOT_TOKEN || process.env.TELEGRAM_CUSTOMER_BOT_TOKEN || '');
     const cUrl = String(process.env.CUSTOMER_MINI_APP_URL || process.env.MINI_APP_URL || '');
-    if (cToken && Number.isSafeInteger(Number(customer?.telegram_id))) {
+    if (cToken && tgUserChat(customer?.telegram_id) !== null) {
       await sendBookingNotification(cToken, Number(customer.telegram_id), cText, cUrl, '📱 Ilovani ochish');
     }
     if (first.instructor_id) {
@@ -250,7 +250,7 @@ async function notifyPackageParties(bookings: any[], rec: PackageRecord) {
       const ins = await telegramOf(iu);
       const iToken = String(process.env.INSTRUCTOR_BOT_TOKEN || process.env.TELEGRAM_INSTRUCTOR_BOT_TOKEN || '');
       const iUrl = String(process.env.INSTRUCTOR_MINI_APP_URL || '');
-      if (iToken && Number.isSafeInteger(Number(ins?.telegram_id))) {
+      if (iToken && tgUserChat(ins?.telegram_id) !== null) {
         await sendBookingNotification(iToken, Number(ins.telegram_id), iText, iUrl, '👨‍🏫 Instruktor paneli');
       }
     }
