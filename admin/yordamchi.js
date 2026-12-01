@@ -67,6 +67,15 @@ Mijoz bugun kelmasa — chek ertaga ham, keyin ham ishlaydi.` },
 • Kassa hisobotida test drive soni va summasi alohida.
 • Bron to‘lovida test drive yo‘q. Narxini admin «Narxlar va ish vaqti»da o‘zgartiradi.` },
 
+  { id: 'pul-qutisi', r: KASSA, w: 'Profil (ismingiz) → Pul qutisi',
+    t: 'Pul qutisi (kassa yashigi) qachon ochiladi',
+    k: ['pul qutisi', 'kassa yashik', 'yashik', 'денежный ящик', 'yashchik', 'quti ochil', 'quti ochilmadi', 'kassa ochil', 'drawer'],
+    a: `Pul qutisi faqat NAQD yoki ARALASH to‘lovli chek chiqarilganda o‘zi ochiladi. Karta, «Qayta chop etish» va avtoshkola cheklarida ochilmaydi.
+• Yoqish: yuqoridagi ismingiz → «Pul qutisi» → tugmani yoqing → «Sinash — qutini ochish».
+• Kompyuterda «Pul qutisi» dasturi o‘rnatilgan bo‘lishi kerak (o‘sha oynada «Qanday o‘rnatiladi»).
+• Printer sozlamasida «Денежный ящик» o‘chiq bo‘lsin — aks holda quti har chekda ochiladi.
+• «Pul qutisi ochilmadi» chiqsa — kompyuterni qayta yoqing yoki adminga qo‘ng‘iroq qiling.` },
+
   { id: 'krug', r: KASSA, go: 'issue', w: 'Kassa → Chek chiqarish → Davomiylik',
     t: '1 krug',
     k: ['krug', 'aylana', 'bir aylana', '1 krug', '15 daqiqa', '80000', '80 000', 'круг'],

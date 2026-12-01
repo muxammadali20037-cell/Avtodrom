@@ -1,0 +1,38 @@
+﻿AVTODROM - PUL QUTISI DASTURI
+==============================
+
+Nima qiladi: kassa panelida NAQD yoki ARALASH to'lovli chek chiqarilganda
+pul qutisi o'zi ochiladi. Karta bilan to'lovda, "Qayta chop etish"da va
+avtoshkola cheklarida quti OCHILMAYDI.
+
+O'RNATISH (har bir kassa kompyuterida bir marta):
+
+1. Pul qutisining kabeli - chek printerining (Xprinter XP-80) orqasidagi
+   kassa uyasiga ulangan bo'lsin (kompyuterga emas).
+
+2. Printer sozlamasida qutini ochishni O'CHIRING, aks holda quti har chekda
+   ochiladi:
+   Пуск -> Параметры -> Принтеры и сканеры -> Xprinter XP-80 ->
+   Настройки печати -> Дополнительно -> Денежный ящик / Cash Drawer ->
+   "Не открывать" (Don't open) -> OK.
+
+3. Shu papkadagi "ornatish.bat" ni ikki marta bosing.
+   Windows "Windows защитил ваш компьютер" desa:
+   "Подробнее" -> "Выполнить в любом случае".
+   Dastur o'rnatiladi va kompyuter yonganda o'zi ishga tushadi (oyna chiqmaydi).
+
+4. Kassa panelida: yuqoridagi ismingiz -> "Pul qutisi" -> tugmani yoqing ->
+   "Sinash - qutini ochish". Brauzer ruxsat so'rasa - "Разрешить".
+   Quti ochilsa - tayyor.
+
+TEKSHIRISH:
+- Naqd chek chiqaring - quti ochiladi.
+- Karta chek chiqaring - quti ochilmaydi.
+
+MUAMMO BO'LSA:
+- "Dastur topilmadi" - ornatish.bat ni qayta ishga tushiring yoki kompyuterni
+  qayta yoqing.
+- "printer topilmadi" - printer nomida XP-80 / Xprinter bo'lishi kerak.
+- Jurnal: %LOCALAPPDATA%\AvtodromPulQutisi\log.txt (har ochilish yoziladi).
+
+O'CHIRISH: "olib-tashlash.bat".

@@ -1740,6 +1740,40 @@ function receiptHtml(x){
     <div class="rtip">${x.open ? 'Istalgan kuni, istalgan instruktor uradi · muddatsiz' : 'Instruktorga ko‘rsating'}${x.short_code ? ' · QR o‘qilmasa — raqamni botga yozing' : ''}</div>
   </div>`;
 }
+/* =========================================================================
+   PUL QUTISI — kassa kompyuteridagi «Pul qutisi» dasturi (kassa-quti/pul-qutisi.ps1)
+   orqali. Quti FAQAT naqd yoki aralash to'lovli chek chiqarilganda ochiladi:
+   karta, qayta chop etish va avtoshkola cheklarida ochilmaydi.
+   Yoqish — shu kompyuterning o'zida (Profil → Pul qutisi).
+   ========================================================================= */
+const DRAWER_KEY = 'avd_drawer', DRAWER_URL = 'http://127.0.0.1:17890';
+const drawerOn = () => lsGet(DRAWER_KEY) === '1';
+async function drawerCall(path, method = 'GET', ms = 2500){
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(DRAWER_URL + path, { method, cache: 'no-store', signal: ac.signal, ...(method === 'POST' ? { body: '' } : {}) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.ok === false) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
+  } catch (e) {
+    throw new Error(e?.name === 'AbortError' || /fetch|network|load/i.test(String(e?.message)) ? 'dastur javob bermadi' : (e?.message || 'xato'));
+  } finally { clearTimeout(t); }
+}
+let drawerWarnAt = 0;
+async function drawerKick(){
+  if (!drawerOn()) return;
+  try { await drawerCall('/open', 'POST'); }
+  catch (e) {
+    if (Date.now() - drawerWarnAt < 60000) return;
+    drawerWarnAt = Date.now();
+    toast(`Pul qutisi ochilmadi: ${e.message}. Profil → Pul qutisi`, true);
+  }
+}
+async function drawerPing(){
+  const st = $('dwStat'); if (!st) return;
+  try { const d = await drawerCall('/ping', 'GET', 2000); if ($('dwStat')) $('dwStat').textContent = `Ishlayapti · printer: ${d.printer || 'topilmadi'}`; }
+  catch (e) { if ($('dwStat')) $('dwStat').textContent = `Dastur topilmadi (${e.message}) — o‘rnatish bo‘limiga qarang`; }
+}
 /** Chek(lar)ni ko'rsatadi. autoPrint — QR chizilgach darhol chop etishga yuboradi. */
 function showReceipts(r, { autoPrint = false, onNew = null, title = '' } = {}){
   const list = (Array.isArray(r) ? r : [r]).filter(Boolean);
@@ -2017,6 +2051,40 @@ ACT.switchreg = async () => {
   $('regBox').innerHTML = await regGateHtml();
 };
 
+/* ---------- pul qutisi (sozlama oynasi) ---------- */
+ACT.drawer = () => {
+  closeSide();
+  const on = drawerOn();
+  openSheet(`<h3 style="display:flex;align-items:center;gap:8px">${I('cash', 20, 2.2)}<span>Pul qutisi</span></h3>
+    <p class="lead">Quti faqat <b>naqd</b> yoki <b>aralash</b> to‘lovli chek chiqarilganda o‘zi ochiladi. Karta, qayta chop etish va avtoshkola cheklarida ochilmaydi.</p>
+    <div class="list" style="margin-bottom:12px"><div class="row">
+      <span class="tx"><b>Bu kompyuterda pul qutisi bor</b><small id="dwStat">${on ? 'Tekshirilmoqda…' : 'O‘chiq — quti panel orqali ochilmaydi'}</small></span>
+      <button class="sw ${on ? 'on' : ''}" data-act="dwtoggle" aria-label="${on ? 'O‘chirish' : 'Yoqish'}"></button></div></div>
+    <button class="btn btn-soft" data-act="dwtest" style="width:100%">${I('cash', 18)} Sinash — qutini ochish</button>
+    <details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Qanday o‘rnatiladi (bir marta)</summary>
+      <ol style="margin:10px 0 0;padding-left:20px;line-height:1.55;font-size:14px">
+        <li>Qutining kabeli — chek printerining orqasidagi kassa uyasiga (kompyuterga emas).</li>
+        <li>Printer sozlamasida «Денежный ящик» / «Cash Drawer» — <b>o‘chiq</b> bo‘lsin («Не открывать»). Aks holda quti har chekda ochiladi.</li>
+        <li><a href="/kassa-quti/pul-qutisi.zip" download>Pul qutisi dasturini yuklab oling</a>, papkaga chiqaring (Extract) va <b>ornatish.bat</b> ni ishga tushiring. Windows ogohlantirsa — «Подробнее → Выполнить в любом случае».</li>
+        <li>Shu yerda tugmani yoqing va «Sinash» bosing. Brauzer ruxsat so‘rasa — «Разрешить».</li>
+      </ol></details>`);
+  if (on) drawerPing();
+};
+ACT.dwtoggle = el => {
+  const on = !drawerOn();
+  lsSet(DRAWER_KEY, on ? '1' : null);
+  el.classList.toggle('on', on);
+  el.setAttribute('aria-label', on ? 'O‘chirish' : 'Yoqish');
+  if (on) { $('dwStat').textContent = 'Tekshirilmoqda…'; drawerPing(); }
+  else $('dwStat').textContent = 'O‘chiq — quti panel orqali ochilmaydi';
+};
+ACT.dwtest = async el => {
+  busyBtn(el, true, 'Ochilmoqda');
+  try { await drawerCall('/open', 'POST'); toast('Quti ochildi'); }
+  catch (e) { toast(`Quti ochilmadi: ${e.message}`, true); }
+  finally { busyBtn(el, false); }
+};
+
 /* ---------- profil ---------- */
 $('meBtn').onclick = () => ACT.profile();
 ACT.profile = () => {
@@ -2028,6 +2096,7 @@ ACT.profile = () => {
     <div class="list">
       ${isAdmin() ? `<button class="row" data-act="switchreg"><span class="ic">${I('cash')}</span><span class="tx"><b>Kassani tanlash</b><small>${S.reg ? 'Hozir: ' + esc(S.reg.r.code) : 'Tanlanmagan'}</small></span>${I('chev')}</button>` : ''}
       ${isAdmin() ? `<a class="row" href="/admin/full"><span class="ic">${I('ext')}</span><span class="tx"><b>Kengaytirilgan panel</b><small>Barcha bo‘limlar — eski to‘liq ko‘rinish</small></span>${I('chev')}</a>` : ''}
+      ${isCashier() || isAdmin() ? `<button class="row" data-act="drawer"><span class="ic">${I('cash')}</span><span class="tx"><b>Pul qutisi</b><small>${drawerOn() ? 'Yoqilgan — naqd chekda ochiladi' : 'Shu kompyuterda o‘chiq'}</small></span>${I('chev')}</button>` : ''}
       <button class="row" data-act="hardrefresh"><span class="ic">${I('refresh')}</span><span class="tx"><b>Yangilash</b><small>Ma’lumotlarni qayta yuklash</small></span></button>
       <button class="row danger" data-act="logout"><span class="ic" style="background:var(--danger-soft);color:var(--danger)">${I('out')}</span><span class="tx"><b style="color:var(--danger)">Chiqish</b><small>Hisobdan chiqish</small></span></button>
     </div>`);
@@ -2985,6 +3054,7 @@ ACT.wzissue = async el => {
   busyBtn(el, true, 'Chiqarilmoqda');
   try{
     const d = await post('/api/admin/cashier/issue', body);
+    if (cash > 0) drawerKick();   /* naqd yoki aralash — pul qutisi ochiladi; karta — yo'q */
     const list = d.receipts?.length ? d.receipts : [d.receipt];
     CO_reset();
     toast(list.length > 1 ? `${list.length} ta chek chiqarildi` : 'Chek chiqarildi');
