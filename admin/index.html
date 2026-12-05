@@ -489,8 +489,9 @@ button.row:active,a.row:active{background:var(--card-2)}
 .pay .pi{width:40px;height:40px;border-radius:12px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
 .pay.on{background:var(--accent);color:#fff;box-shadow:none}
 .pay.on .pi{background:rgba(255,255,255,.18);color:#fff}
+.lbl{font-size:12.5px;font-weight:800;letter-spacing:.4px;color:var(--hint);text-transform:uppercase;margin-bottom:6px}
 .total-card{text-align:center;padding:20px 16px}
-.total-card .lbl{font-size:12.5px;font-weight:800;letter-spacing:.5px;color:var(--hint);text-transform:uppercase}
+.total-card .lbl{margin-bottom:0;font-size:12.5px;font-weight:800;letter-spacing:.5px;color:var(--hint);text-transform:uppercase}
 .total-card .big{font-size:34px;font-weight:850;letter-spacing:-1px;margin-top:4px}
 .total-card s{color:var(--hint);font-size:15px;font-weight:600}
 .total-card .save{display:inline-block;margin-top:6px;padding:4px 10px;border-radius:99px;background:#dcfce7;color:#15803d;font-weight:800;font-size:13px}
@@ -4187,6 +4188,7 @@ function paintReceipts(){
   $('rcTop').innerHTML = `<div class="kpis"><div class="kpi main"><span>${esc(perTitle(RC))} · ${where}</span><b>${nf(cnt)} ta chek</b><small>faol ${nf(s.active || 0)} · ishlatilgan ${nf(s.used || 0)}${s.no_show ? ` · kelmadi ${nf(s.no_show)}` : ''} · tushum — «Hisobot»da, maxsus parol bilan</small></div></div>
     ${multi && days.length ? `<div class="card" style="margin-top:12px"><div class="sec-h"><h2>${perDays(RC) > 62 ? 'Oylar' : 'Kunlar'} bo‘yicha cheklar</h2><span class="muted" style="font-size:13px">${nf(days.length)} kun chek bor</span></div>${dayBars(days.map(x => ({ day: x.day, v: x.count })), 'v', RC)}</div>` : ''}
     <div class="chips" style="margin-top:12px">${segs.map(([k, l, n]) => `<button class="chip ${RC.filter === k ? 'on' : ''}" data-act="rcf" data-v="${k}">${l} <span class="n">${n || 0}</span></button>`).join('')}</div>
+    ${isAdmin() && all && S.registers.length > 1 && (d.receipts || []).length ? `<button class="btn btn-white" style="margin-top:12px" data-act="mvopen">${I('cash', 18)} Kassani tuzatish — cheklarni boshqa kassaga o‘tkazish</button>` : ''}
     ${RC.big ? `<div class="note" style="margin-top:10px">Davr uzun — ro‘yxatda eng yangi ${nf((d.receipts || []).length)} ta chek. Qidiruv va filtr butun davr bo‘yicha ishlaydi.</div>` : ''}`;
   const q = RC.q.trim().toLowerCase();
   let rows = d.receipts || [];
@@ -4208,7 +4210,7 @@ function paintReceipts(){
     }
     const st = RC_ST[r.state] || [r.state, ''];
     html += `<button class="row" data-act="rcopen" data-code="${esc(r.code)}"><span class="ic" style="width:52px;font-size:13.5px">${esc(hm(r.paid_at))}</span>
-      <span class="tx"><b>${esc(r.customer?.full_name || 'Mijoz')}</b><small>${d.scope === 'all' && r.register ? esc(r.register) + ' · ' : ''}${esc(r.code)}${r.instructor_name ? ' · ' + esc(r.instructor_name) : ''}${r.krug ? ' · 1 krug' : r.duration_minutes ? ' · ' + esc(fmtDur(r.duration_minutes)) : ''}${r.test_drive ? ' · test drive' : ''}${r.booking_cancelled && r.state !== 'cancelled' ? ' · bron bekor, pul kassada' : ''}</small></span>
+      <span class="tx"><b>${esc(r.customer?.full_name || 'Mijoz')}</b><small>${d.scope === 'all' && r.register ? esc(r.register) + ' · ' : ''}${esc(r.code)}${r.instructor_name ? ' · ' + esc(r.instructor_name) : ''}${r.krug ? ' · 1 krug' : r.duration_minutes ? ' · ' + esc(fmtDur(r.duration_minutes)) : ''}${r.test_drive ? ' · test drive' : ''}${r.booking_cancelled && r.state !== 'cancelled' ? ' · bron bekor, pul kassada' : ''}${r.moved && d.scope === 'all' ? ` · ${esc(r.moved.from || '?')}→${esc(r.moved.to || '?')}` : ''}</small></span>
       <span class="rt">${nf(r.amount)}<small><span class="pill ${st[1]}">${esc(st[0])}</span></small></span></button>`;
   }
   const more = rows.length - shown.length;
@@ -4231,13 +4233,85 @@ ACT.rcopen = el => {
       ${r.test_drive ? `<div class="sum-row"><span>Test drive</span><b>${nf(r.test_drive)} so‘m <small class="muted" style="font-weight:600">(summa ichida)</small></b></div>` : ''}
       <div class="sum-row"><span>Summa</span><b>${esc(money(r.amount))}</b></div>
       <div class="sum-row"><span>To‘lov</span><b>${r.method === 'mixed' ? `Naqd ${nf(r.cash_amount)} + karta ${nf(r.card_amount)}` : r.method === 'card' ? 'Karta' : 'Naqd'}</b></div>
-      <div class="sum-row"><span>Chiqarilgan</span><b>${esc(whenText(r.paid_at))}</b></div></div>
+      <div class="sum-row"><span>Chiqarilgan</span><b>${esc(whenText(r.paid_at))}</b></div>
+      ${r.register && r.register !== '—' ? `<div class="sum-row"><span>Kassa</span><b>${esc(r.register)}${r.issued_by ? ` · ${esc(r.issued_by)}` : ''}</b></div>` : ''}
+      ${r.moved ? `<div class="sum-row"><span>O‘tkazilgan</span><b>${esc(r.moved.from || '?')} → ${esc(r.moved.to || '?')}<small class="muted" style="display:block;font-weight:600">${esc([r.moved.by, r.moved.at ? whenText(r.moved.at) : '', r.moved.reason].filter(Boolean).join(' · '))}</small></b></div>` : ''}</div>
     <button class="btn btn-primary" style="margin-top:14px" data-act="rcprint" data-code="${esc(r.code)}">${I('print', 20)} Qayta chop etish</button>
+    ${isAdmin() && S.registers.length > 1 ? `<button class="btn btn-white" style="margin-top:10px" data-act="mvone" data-code="${esc(r.code)}">${I('cash', 18)} Boshqa kassaga o‘tkazish</button>` : ''}
     ${r.own === false ? `<div class="note" style="margin-top:10px">${esc(r.register || 'Boshqa')} kassa cheki — ko‘rish va qayta chop etish mumkin. Bekor qilish yoki bo‘lish — o‘sha kassada.</div>` : ''}
     ${r.own !== false && (r.state === 'active' || r.state === 'no_show') && r.payment_id ? `<button class="btn btn-danger" style="margin-top:10px" data-act="rccancel" data-code="${esc(r.code)}">${I('x', 18, 2.4)} Chekni bekor qilish</button>` : ''}
     ${(() => { const n = splitN(r); return n ? `<button class="btn btn-soft" style="margin-top:10px" data-act="rcsplit" data-code="${esc(r.code)}" data-n="${n}">${I('lock', 18, 2.2)} ${n} ta 1 soatlik chekka bo‘lish</button>
       <div class="muted" style="font-size:12.5px;margin-top:6px">Maxsus parol bilan. Summa o‘zgarmaydi — ${n} ta ochiq chek (istalgan kun, istalgan instruktor), har biri ${esc(money(Math.round(r.amount / n)))}.</div>` : ''; })()}`);
 };
+/* =========================================================================
+   KASSANI TUZATISH — xato kassada chiqarilgan cheklarni to'g'ri kassaga
+   o'tkazish (faqat administrator). Masalan: P2 dagi kompyuterda P1 ochiq
+   qolib ketgan — o'sha vaqtdagi, o'sha xodim chiqargan cheklar P2 ga.
+   Summa, kod, to'lov vaqti o'zgarmaydi; har chek amallar tarixiga yoziladi.
+   ========================================================================= */
+const MV = { from: '', who: '', t1: '', t2: '', to: '', off: new Set(), codes: null };
+const mvRows = () => (RC.d?.receipts || []).filter(r => r.register_id && String(r.register_id) === MV.from
+  && (!MV.who || (r.issued_by || '—') === MV.who)
+  && (!MV.t1 || hm(r.paid_at) >= MV.t1) && (!MV.t2 || hm(r.paid_at) <= MV.t2)
+  && (!MV.codes || MV.codes.has(r.code)));
+ACT.mvopen = () => {
+  const regs = S.registers; if (regs.length < 2) return;
+  const counts = new Map(); for (const r of RC.d?.receipts || []) counts.set(String(r.register_id), (counts.get(String(r.register_id)) || 0) + 1);
+  MV.from = String((regs.find(r => counts.get(String(r.id))) || regs[0]).id);
+  MV.to = String(regs.find(r => String(r.id) !== MV.from).id);
+  MV.who = ''; MV.t1 = ''; MV.t2 = ''; MV.off = new Set(); MV.codes = null;
+  openSheet(`<h3>Kassani tuzatish</h3><p class="lead">Xato kassada chiqarilgan cheklarni to‘g‘ri kassaga o‘tkazish. Summa, chek kodi va vaqti o‘zgarmaydi — faqat qaysi kassaga tushgani. ${esc(perTitle(RC))}.</p><div id="mvBody"></div>`);
+  mvPaint();
+};
+ACT.mvone = el => {
+  const r = (RC.d?.receipts || []).find(x => x.code === el.dataset.code); if (!r) return;
+  const regs = S.registers;
+  MV.from = String(r.register_id || ''); MV.to = String((regs.find(x => String(x.id) !== MV.from) || regs[0]).id);
+  MV.who = ''; MV.t1 = ''; MV.t2 = ''; MV.off = new Set(); MV.codes = new Set([r.code]);
+  openSheet(`<h3>Boshqa kassaga o‘tkazish</h3><p class="lead">${esc(r.code)} · ${esc(r.customer?.full_name || 'Mijoz')} · ${esc(money(r.amount))}. Summa va vaqt o‘zgarmaydi.</p><div id="mvBody"></div>`);
+  mvPaint();
+};
+function mvPaint(){
+  const box = $('mvBody'); if (!box) return;
+  const regs = S.registers, one = !!MV.codes;
+  const base = (RC.d?.receipts || []).filter(r => String(r.register_id) === MV.from);
+  const whos = [...new Set(base.map(r => r.issued_by || '—'))];
+  const rows = mvRows(), pick = rows.filter(r => !MV.off.has(r.code));
+  const sum = pick.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+  const toCode = regs.find(r => String(r.id) === MV.to)?.code || '';
+  box.innerHTML = `${one ? '' : `<div class="lbl">Qaysi kassadan</div><div class="chips">${regs.map(r => `<button class="chip ${String(r.id) === MV.from ? 'on' : ''}" data-act="mvfrom" data-v="${esc(String(r.id))}">${I('cash', 15)} ${esc(r.code)}</button>`).join('')}</div>
+    ${whos.length > 1 || (whos[0] && whos[0] !== '—') ? `<div class="lbl" style="margin-top:12px">Kim chiqargan</div><div class="chips"><button class="chip ${MV.who ? '' : 'on'}" data-act="mvwho" data-v="">Hammasi</button>${whos.map(w => `<button class="chip ${MV.who === w ? 'on' : ''}" data-act="mvwho" data-v="${esc(w)}">${esc(w === '—' ? 'noma’lum' : w)}</button>`).join('')}</div>` : ''}
+    <div class="lbl" style="margin-top:12px">Vaqt oralig‘i (ixtiyoriy)</div>
+    <div style="display:flex;gap:8px;align-items:center"><input class="input" type="time" id="mvT1" value="${esc(MV.t1)}" style="max-width:140px"> — <input class="input" type="time" id="mvT2" value="${esc(MV.t2)}" style="max-width:140px"></div>`}
+    <div class="lbl" style="margin-top:12px">Qaysi kassaga</div><div class="chips">${regs.filter(r => String(r.id) !== MV.from).map(r => `<button class="chip ${String(r.id) === MV.to ? 'on' : ''}" data-act="mvto" data-v="${esc(String(r.id))}">${I('cash', 15)} ${esc(r.code)}</button>`).join('')}</div>
+    ${one ? '' : `<div class="list" style="margin-top:12px;max-height:280px;overflow:auto">${rows.length ? rows.map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" data-mvc="${esc(r.code)}" ${MV.off.has(r.code) ? '' : 'checked'} style="width:18px;height:18px;margin-right:10px">
+      <span class="tx"><b>${esc(hm(r.paid_at))} · ${esc(r.customer?.full_name || 'Mijoz')}</b><small>${esc(r.code)}${r.issued_by ? ' · ' + esc(r.issued_by) : ''}${r.instructor_name ? ' · ' + esc(r.instructor_name) : ''}</small></span><span class="rt">${nf(r.amount)}</span></label>`).join('') : '<div class="note">Bu shartlarga mos chek yo‘q.</div>'}</div>`}
+    <div class="lbl" style="margin-top:12px">Sabab</div>
+    <input class="input" id="mvWhy" value="${esc(MV.why || 'Boshqa kassadagi kompyuterda chiqarilgan')}" maxlength="200">
+    <button class="btn btn-primary" style="margin-top:14px" data-act="mvgo" ${pick.length && toCode ? '' : 'disabled'}>${pick.length} ta chekni ${esc(toCode)} ga o‘tkazish${pick.length ? ` · ${esc(money(sum))}` : ''}</button>`;
+  const t1 = $('mvT1'), t2 = $('mvT2');
+  if (t1) t1.onchange = () => { MV.t1 = t1.value; MV.off = new Set(); mvPaint(); };
+  if (t2) t2.onchange = () => { MV.t2 = t2.value; MV.off = new Set(); mvPaint(); };
+  box.querySelectorAll('[data-mvc]').forEach(c => c.onchange = () => { c.checked ? MV.off.delete(c.dataset.mvc) : MV.off.add(c.dataset.mvc); mvPaint(); });
+  const w = $('mvWhy'); if (w) w.oninput = () => { MV.why = w.value; };
+}
+ACT.mvfrom = el => { MV.from = el.dataset.v; if (MV.to === MV.from) MV.to = String((S.registers.find(r => String(r.id) !== MV.from) || {}).id || ''); MV.who = ''; MV.off = new Set(); mvPaint(); };
+ACT.mvto = el => { MV.to = el.dataset.v; mvPaint(); };
+ACT.mvwho = el => { MV.who = el.dataset.v; MV.off = new Set(); mvPaint(); };
+ACT.mvgo = async el => {
+  const codes = mvRows().filter(r => !MV.off.has(r.code)).map(r => r.code);
+  const reason = ($('mvWhy')?.value || '').trim();
+  if (!codes.length) return;
+  if (reason.length < 3) { toast('Sababni yozing', true); return; }
+  busyBtn(el, true, 'O‘tkazilmoqda');
+  try {
+    const d = await post('/api/admin/cashier/move-register', { codes, register_id: MV.to, reason });
+    closeSheet();
+    toast(`${d.moved} ta chek ${d.to} kassasiga o‘tkazildi${d.already ? ` · ${d.already} tasi allaqachon o‘sha kassada` : ''}`);
+    RC.d = null; loadReceipts();
+  } catch (e) { toast(e.message, true); busyBtn(el, false); }
+};
+
 /* Bitta 3 yoki 5 soatlik, hali urilmagan o'z kassasidagi chek — nechta 1 soatlik chekka bo'linadi (0 — bo'linmaydi) */
 function splitN(r){
   const m = Number(r.duration_minutes);

@@ -117,7 +117,7 @@ function applyFilters(rows: any[], query: string): any[] {
     if (field === 'or') {
       const conds = splitOr(String(raw)).map((c) => {
         const [f, op, ...rest] = c.split('.');
-        return { f, op, val: rest.join('.') };
+        return { f, op, val: rest.join('.').replace(/^"(.*)"$/, '$1') };
       });
       out = out.filter((r) => conds.some((c) => testCond(r[c.f], c.op, c.val)));
       continue;

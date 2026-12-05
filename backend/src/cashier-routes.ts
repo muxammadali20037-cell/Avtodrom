@@ -1301,6 +1301,15 @@ export async function registerCashierRoutes(
       const bm = new Map(bookings.map((b) => [String(b.id), b]));
       const sm = new Map<string, any>();
       for (const x of scans) if (!sm.has(String(x.booking_id))) sm.set(String(x.booking_id), x);
+      /* Kim chiqargan (xodim logini) va kassasi keyin o'zgartirilganmi — amallar tarixidan */
+      const hist = await selectIn<any>('admin_audit_logs', 'entity_id', withCode.map((p) => p.id),
+        'entity_id,action,staff_login,new_data,created_at', '&action=in.(RECEIPT_ISSUED,RECEIPT_REGISTER_MOVED)&order=created_at.asc').catch(() => []);
+      const issuedBy = new Map<string, string>(), movedOf = new Map<string, any>();
+      for (const h of hist) {
+        const k = String(h.entity_id);
+        if (h.action === 'RECEIPT_ISSUED') { if (h.staff_login && !issuedBy.has(k)) issuedBy.set(k, String(h.staff_login)); }
+        else movedOf.set(k, { from: h.new_data?.from || null, to: h.new_data?.to || null, by: h.staff_login || null, at: h.created_at, reason: h.new_data?.reason || null });
+      }
 
       const rows = withCode.map((p) => {
         const b = bm.get(String(p.booking_id)) || null;
@@ -1322,6 +1331,8 @@ export async function registerCashierRoutes(
           short_code: p.short_code || null,
           register: regCode.get(String(p.register_id)) || (p.register_id ? '?' : '—'),
           register_id: p.register_id || null,
+          issued_by: issuedBy.get(String(p.id)) || null,
+          moved: movedOf.get(String(p.id)) || null,
           own: ownId ? String(p.register_id || '') === ownId : true,
           booking_cancelled: ['cancelled', 'rejected'].includes(bst),
           paid_at: p.paid_at,
@@ -1838,6 +1849,74 @@ export async function registerCashierRoutes(
     }
   });
 
+
+  /* =====================================================================
+     CHEKNI BOSHQA KASSAGA O'TKAZISH (faqat administrator)
+     Xato kassada chiqarilgan cheklar (masalan, P2 dagi kompyuterda P1
+     ochiq qolib ketgan) — to'g'ri kassaga o'tkaziladi. Summa, to'lov
+     kuni, chek kodi o'zgarmaydi; faqat qaysi kassaga tushgani. Har bir
+     chek amallar tarixiga yoziladi (RECEIPT_REGISTER_MOVED: qayerdan,
+     qayerga, sabab, kim).
+     ===================================================================== */
+  app.post('/api/admin/cashier/move-register', async (req: any, reply: any) => {
+    try {
+      const { guardAdmin } = await import('./admin-password-routes.js');
+      await guardAdmin(req);
+      const b = req.body || {};
+      const codes = [...new Set((Array.isArray(b.codes) ? b.codes : []).map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean))] as string[];
+      if (!codes.length) return reply.code(400).send({ ok: false, error: 'Cheklar tanlanmagan' });
+      if (codes.length > 500) return reply.code(400).send({ ok: false, error: 'Bir martada 500 tagacha chek' });
+      const reason = String(b.reason || '').trim().slice(0, 200);
+      if (reason.length < 3) return reply.code(400).send({ ok: false, error: 'Sababni yozing' });
+      const regs = await supabaseRest<any[]>('cash_registers', { query: '?is_active=eq.true&select=id,code,name' });
+      const target = regs.find((r) => String(r.id) === String(b.register_id || ''));
+      if (!target) return reply.code(400).send({ ok: false, error: 'Qaysi kassaga o‘tkazishni tanlang' });
+      const code = new Map(regs.map((r) => [String(r.id), String(r.code)]));
+      const pays = await selectIn<any>('payments', 'receipt_code', codes, 'id,receipt_code,register_id,shift_id,status,amount,paid_at,created_at');
+      const found = new Set(pays.map((p) => String(p.receipt_code)));
+      const missing = codes.filter((c) => !found.has(c));
+      const move = pays.filter((p) => String(p.register_id || '') !== String(target.id));
+      const already = pays.length - move.length;
+      if (move.length) {
+        /* Smena: yangi kassada chek vaqtida ochiq bo'lgan smena (bo'lmasa — smenasiz).
+           Shunda smena yakunlari ham to'g'ri kassaga o'tadi. */
+        const times = move.map((p) => Date.parse(p.paid_at || p.created_at || '')).filter(Number.isFinite);
+        const lo = times.length ? new Date(Math.min(...times)).toISOString() : null;
+        const shifts = lo ? await supabaseRest<any[]>('cashier_shifts', {
+          query: `?register_id=eq.${q(String(target.id))}&opened_at=lte.${q(new Date(Math.max(...times)).toISOString())}&or=(closed_at.is.null,closed_at.gte.${q(`"${lo}"`)})&select=id,opened_at,closed_at&order=opened_at.desc&limit=200`,
+        }).catch(() => []) : [];
+        const shiftAt = (p: any) => {
+          const t = Date.parse(p.paid_at || p.created_at || '');
+          if (!Number.isFinite(t)) return null;
+          const s = shifts.find((x) => Date.parse(x.opened_at) <= t && (!x.closed_at || Date.parse(x.closed_at) >= t));
+          return s ? String(s.id) : null;
+        };
+        const groups = new Map<string, any[]>();
+        for (const p of move) { const k = shiftAt(p) || ''; groups.set(k, [...(groups.get(k) || []), p]); }
+        for (const [sid, list] of groups) {
+          for (let i = 0; i < list.length; i += 100) {
+            const part = list.slice(i, i + 100);
+            await supabaseRest('payments', {
+              method: 'PATCH', query: `?id=in.(${part.map((p) => q(String(p.id))).join(',')})`,
+              headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({ register_id: target.id, shift_id: sid || null }),
+            });
+          }
+        }
+        const { peekStaff } = await import('./admin-password-routes.js');
+        const me = peekStaff(req);
+        await auditMany(null, 'RECEIPT_REGISTER_MOVED', 'payments', move.map((p) => ({
+          id: String(p.id),
+          data: { receipt_code: p.receipt_code, from: code.get(String(p.register_id)) || null, from_id: p.register_id || null,
+            to: target.code, to_id: target.id, amount: Number(p.amount || 0), reason, by: me?.login || null,
+            shift_from: p.shift_id || null, shift_to: shiftAt(p) },
+        })));
+      }
+      return { ok: true, moved: move.length, already, missing, to: target.code };
+    } catch (e: any) {
+      return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'O‘tkazib bo‘lmadi' });
+    }
+  });
 
   /* =====================================================================
      3 / 5 SOATLIK BITTA CHEKNI 3 / 5 TA 1 SOATLIK OCHIQ CHEKKA BO'LISH
