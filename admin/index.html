@@ -2150,6 +2150,7 @@ async function enter(me){
       return;
     }
     saveReg(me.register_token, me.register);
+    pcCheck(me);
   } else if (me.role === 'admin') restoreAdminReg();
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   $('meIni').textContent = ini(me.full_name || me.login);
@@ -2161,7 +2162,44 @@ async function enter(me){
   refreshCounts();
   pulse();
   warmRoutes();
+  if (PC_WARN) pcWarn();
 }
+/* =========================================================================
+   KOMPYUTER KASSASI (5.12) — har kompyuter qaysi kassada turganini eslaydi
+   (birinchi kirgan kassir kassasi). Boshqa kassa logini bilan kirilsa —
+   javob berilmaguncha ishlab bo'lmaydigan ogohlantirish: P2 kompyuterida
+   «Kassa1» ochiq qolib, cheklar P1 ga tushib ketmasin.
+   ========================================================================= */
+const PC_KEY = 'avd_pc_kassa';
+let PC_WARN = null;
+function pcKassa(){ try { const v = JSON.parse(lsGet(PC_KEY) || 'null'); return v && v.code ? v : null; } catch { return null; } }
+function pcCheck(me){
+  PC_WARN = null;
+  const r = me.register; if (!r || !r.code) return;
+  const pc = pcKassa();
+  if (!pc) { lsSet(PC_KEY, JSON.stringify({ code: String(r.code), id: String(r.id || '') })); return; }
+  if (String(pc.code) !== String(r.code)) PC_WARN = { pc: String(pc.code), now: String(r.code), login: String(me.login || '') };
+}
+function pcWarn(){
+  const w = PC_WARN; if (!w) return;
+  let box = $('pcGuard'); if (!box) { box = document.createElement('div'); box.id = 'pcGuard'; document.body.appendChild(box); }
+  box.setAttribute('style', 'position:fixed;inset:0;z-index:9999;background:rgba(127,29,29,.88);display:grid;place-items:center;padding:20px');
+  box.innerHTML = `<div class="card" style="max-width:440px;width:100%;padding:22px;text-align:center">
+    <div style="width:56px;height:56px;border-radius:16px;margin:0 auto 10px;display:grid;place-items:center;background:var(--danger-soft);color:var(--danger)">${I('cash', 28)}</div>
+    <h3 style="margin:0 0 8px;color:var(--danger)">Kassa mos emas!</h3>
+    <p style="margin:0 0 6px;font-size:15.5px;line-height:1.45">Bu kompyuter — <b>${esc(w.pc)}</b> kassasi.<br>Siz <b>${esc(w.login)}</b> bilan kirdingiz — cheklar <b>${esc(w.now)}</b> kassasiga tushadi.</p>
+    <p class="muted" style="margin:0 0 14px;font-size:13.5px">${esc(w.pc)} kassasining loginiga kiring.</p>
+    <button class="btn btn-primary" data-act="pcout">${I('out', 18)} Chiqish — ${esc(w.pc)} logini bilan kirish</button>
+    <button class="btn btn-white" style="margin-top:10px" data-act="pcmove">Bu kompyuter endi ${esc(w.now)} kassasi</button></div>`;
+}
+function pcClose(){ PC_WARN = null; const b = $('pcGuard'); if (b) b.remove(); }
+ACT.pcout = async () => { pcClose(); await ACT.logout(); };
+ACT.pcmove = el => {
+  const w = PC_WARN; if (!w) return pcClose();
+  if (!el.dataset.sure) { el.dataset.sure = '1'; el.classList.replace('btn-white', 'btn-danger'); el.textContent = `Ha, bu kompyuter ${w.now} kassasida turadi — tasdiqlash`; return; }
+  lsSet(PC_KEY, JSON.stringify({ code: w.now, id: String(S.me?.register?.id || S.reg?.r?.id || '') }));
+  pcClose(); toast(`Bu kompyuter endi ${w.now} kassasi`);
+};
 $('passEye').onclick = () => { const p = $('loginPass'); p.type = p.type === 'password' ? 'text' : 'password'; };
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -4279,6 +4317,7 @@ function mvPaint(){
   const rows = mvRows(), pick = rows.filter(r => !MV.off.has(r.code));
   const sum = pick.reduce((a, r) => a + (Number(r.amount) || 0), 0);
   const toCode = regs.find(r => String(r.id) === MV.to)?.code || '';
+  const st = box.querySelector('.list')?.scrollTop || 0;
   box.innerHTML = `${one ? '' : `<div class="lbl">Qaysi kassadan</div><div class="chips">${regs.map(r => `<button class="chip ${String(r.id) === MV.from ? 'on' : ''}" data-act="mvfrom" data-v="${esc(String(r.id))}">${I('cash', 15)} ${esc(r.code)}</button>`).join('')}</div>
     ${whos.length > 1 || (whos[0] && whos[0] !== '—') ? `<div class="lbl" style="margin-top:12px">Kim chiqargan</div><div class="chips"><button class="chip ${MV.who ? '' : 'on'}" data-act="mvwho" data-v="">Hammasi</button>${whos.map(w => `<button class="chip ${MV.who === w ? 'on' : ''}" data-act="mvwho" data-v="${esc(w)}">${esc(w === '—' ? 'noma’lum' : w)}</button>`).join('')}</div>` : ''}
     <div class="lbl" style="margin-top:12px">Vaqt oralig‘i (ixtiyoriy)</div>
@@ -4289,6 +4328,7 @@ function mvPaint(){
     <div class="lbl" style="margin-top:12px">Sabab</div>
     <input class="input" id="mvWhy" value="${esc(MV.why || 'Boshqa kassadagi kompyuterda chiqarilgan')}" maxlength="200">
     <button class="btn btn-primary" style="margin-top:14px" data-act="mvgo" ${pick.length && toCode ? '' : 'disabled'}>${pick.length} ta chekni ${esc(toCode)} ga o‘tkazish${pick.length ? ` · ${esc(money(sum))}` : ''}</button>`;
+  const lst = box.querySelector('.list'); if (lst && st) lst.scrollTop = st;
   const t1 = $('mvT1'), t2 = $('mvT2');
   if (t1) t1.onchange = () => { MV.t1 = t1.value; MV.off = new Set(); mvPaint(); };
   if (t2) t2.onchange = () => { MV.t2 = t2.value; MV.off = new Set(); mvPaint(); };
