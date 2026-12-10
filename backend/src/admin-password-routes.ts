@@ -702,6 +702,7 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
 
       return { ok: true, payment: rows[0] };
     } catch (e: any) {
+      req.log?.warn?.({ err: String(e?.message || e).slice(0, 400), id: String(req.params?.id || '') }, 'refund failed');
       return reply.code(e?.statusCode ?? 400).send({ ok: false, error: e?.message || 'Bekor qilinmadi' });
     }
   });

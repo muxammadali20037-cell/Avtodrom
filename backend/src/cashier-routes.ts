@@ -1979,6 +1979,7 @@ export async function registerCashierRoutes(
         data: { receipt_code: p.receipt_code, amount: Number(p.amount || 0), reason, by: me?.login || null } })));
       return { ok: true, deleted: done, bookings: dropBk.length, missing };
     } catch (e: any) {
+      req.log?.warn?.({ err: String(e?.message || e).slice(0, 400) }, 'purge failed');
       return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'O‘chirib bo‘lmadi' });
     }
   });
