@@ -1919,6 +1919,71 @@ export async function registerCashierRoutes(
   });
 
   /* =====================================================================
+     XATO (TAKROR) CHEKNI BAZADAN BUTUNLAY O'CHIRISH (10.12) — faqat admin.
+     Faqat ISHLATILMAGAN chek: skanerlanmagan, dars boshlanmagan. O'chadi:
+     to'lov, uning broni (boshqa to'lov bog'lanmagan bo'lsa), ularning
+     amallar tarixidagi yozuvlari. Tushum/hisobotlar to'lovlardan
+     hisoblanadi — u yerdan ham chiqadi. Qaytarib bo'lmaydi.
+     Amallar tarixida faqat «RECEIPT_PURGED» (kim, qachon, qaysi kod) qoladi.
+     ===================================================================== */
+  app.post('/api/admin/cashier/purge-receipt', async (req: any, reply: any) => {
+    try {
+      const { guardAdmin, peekStaff } = await import('./admin-password-routes.js');
+      await guardAdmin(req);
+      const b = req.body || {};
+      if (b.confirm !== true) return reply.code(400).send({ ok: false, error: 'Tasdiqlash kerak (confirm: true)' });
+      const codes = [...new Set((Array.isArray(b.codes) ? b.codes : []).map((c: any) => String(c || '').trim().toUpperCase()).filter(Boolean))] as string[];
+      if (!codes.length) return reply.code(400).send({ ok: false, error: 'Cheklar tanlanmagan' });
+      if (codes.length > 20) return reply.code(400).send({ ok: false, error: 'Bir martada 20 tagacha chek' });
+      const reason = String(b.reason || '').trim().slice(0, 200);
+      if (reason.length < 3) return reply.code(400).send({ ok: false, error: 'Sababni yozing' });
+
+      const pays = await selectIn<any>('payments', 'receipt_code', codes, 'id,receipt_code,booking_id,customer_id,register_id,status,amount,method,paid_at,created_at');
+      const found = new Set(pays.map((p) => String(p.receipt_code)));
+      const missing = codes.filter((c) => !found.has(c));
+      const bids = [...new Set(pays.map((p) => String(p.booking_id || '')).filter(Boolean))];
+      const books = bids.length ? await selectIn<any>('bookings', 'id', bids, 'id,status,customer_id') : [];
+      const scans = bids.length ? await selectIn<any>('attendance_verifications', 'booking_id', bids, 'booking_id') : [];
+      const scanned = new Set(scans.map((x) => String(x.booking_id)));
+      const bookOf = new Map(books.map((x) => [String(x.id), x]));
+      /* Ishlatilgan chekni o'chirib bo'lmaydi — hech biri o'chmaydi */
+      const used = pays.filter((p) => {
+        const bk = p.booking_id ? bookOf.get(String(p.booking_id)) : null;
+        return (p.booking_id && scanned.has(String(p.booking_id))) || (bk && ['in_progress', 'completed'].includes(String(bk.status)));
+      });
+      if (used.length) {
+        return reply.code(409).send({ ok: false, error: `Ishlatilgan chek o‘chirilmaydi: ${used.map((p) => p.receipt_code).join(', ')}`, used: used.map((p) => p.receipt_code) });
+      }
+      /* Bron — faqat boshqa to'lov bog'lanmagan bo'lsa o'chadi */
+      const others = bids.length ? await selectIn<any>('payments', 'booking_id', bids, 'id,booking_id') : [];
+      const mine = new Set(pays.map((p) => String(p.id)));
+      const sharedBk = new Set(others.filter((o) => !mine.has(String(o.id))).map((o) => String(o.booking_id)));
+      const dropBk = bids.filter((id) => !sharedBk.has(id));
+      const ents = [...pays.map((p) => String(p.id)), ...dropBk];
+
+      const done: string[] = [];
+      for (const p of pays) {
+        await supabaseRest('payments', { method: 'DELETE', query: `?id=eq.${q(String(p.id))}`, headers: { Prefer: 'return=minimal' } });
+        done.push(String(p.receipt_code));
+      }
+      for (const id of dropBk) {
+        await supabaseRest('bookings', { method: 'DELETE', query: `?id=eq.${q(id)}`, headers: { Prefer: 'return=minimal' } });
+      }
+      if (ents.length) {
+        await supabaseRest('admin_audit_logs', {
+          method: 'DELETE', query: `?entity_id=in.(${ents.map((x) => q(x)).join(',')})`, headers: { Prefer: 'return=minimal' },
+        }).catch(() => {});
+      }
+      const me = peekStaff(req);
+      await auditMany(null, 'RECEIPT_PURGED', 'payments', pays.map((p) => ({ id: null,
+        data: { receipt_code: p.receipt_code, amount: Number(p.amount || 0), reason, by: me?.login || null } })));
+      return { ok: true, deleted: done, bookings: dropBk.length, missing };
+    } catch (e: any) {
+      return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'O‘chirib bo‘lmadi' });
+    }
+  });
+
+  /* =====================================================================
      3 / 5 SOATLIK BITTA CHEKNI 3 / 5 TA 1 SOATLIK OCHIQ CHEKKA BO'LISH
      (3 soat — 3 ta, 5 soat — 5 ta; 1-chek eski 4 xonali raqamini saqlaydi)
      Eski kassada paket bitta 5 soatlik chek bo'lib chiqqan. Maxsus parol

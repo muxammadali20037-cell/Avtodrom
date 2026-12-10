@@ -126,3 +126,39 @@ describe('Kassani tuzatish: xato kassadagi cheklarni boshqa kassaga o‘tkazish'
     expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'RECEIPT_REGISTER_MOVED')).toHaveLength(0);
   });
 });
+
+describe('Takror chekni bazadan butunlay o‘chirish (10.12)', () => {
+  it('ishlatilmagan chek: to‘lov, bron, tarix o‘chadi; ishlatilgani — 409; kassir — 403', async () => {
+    const a = await walkIn(kassa2, 'reg-p2', 'Humoyun', 1);
+    const b = await walkIn(kassa2, 'reg-p2', 'Humoyun', 2);
+    const ca = a.body.receipt.code, cb = b.body.receipt.code;
+    const pa = h.db.payments.find((p: any) => p.receipt_code === ca);
+    const pb = h.db.payments.find((p: any) => p.receipt_code === cb);
+    /* A — skanerlangan (ishlatilgan) */
+    h.db.attendance_verifications.push({ id: 'av-1', booking_id: pa.booking_id, customer_id: pa.customer_id, receipt_code: ca, token_epoch: 1, telegram_user_id: 1 });
+    expect(h.db.admin_audit_logs.some((x: any) => x.entity_id === pb.id && x.action === 'RECEIPT_ISSUED')).toBe(true);
+
+    const purge = (cookie: string, payload: any) => h.call('POST', '/api/admin/cashier/purge-receipt', { cookie, payload });
+    expect((await purge(kassa2, { codes: [cb], reason: 'takror chek', confirm: true })).status).toBe(403);
+    expect((await purge(operator, { codes: [cb], reason: 'takror chek', confirm: true })).status).toBe(403);
+    expect((await purge(admin, { codes: [cb], reason: 'takror chek' })).status).toBe(400);           // confirm yo'q
+    const bad = await purge(admin, { codes: [ca, cb], reason: 'takror chek', confirm: true });
+    expect(bad.status).toBe(409); expect(bad.body.used).toEqual([ca]);
+    expect(h.db.payments.filter((p: any) => p.receipt_code === cb)).toHaveLength(1);              // hech narsa o'chmadi
+
+    const ok = await purge(admin, { codes: [cb.toLowerCase()], reason: 'P2 da 2 marta chiqarilgan', confirm: true });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ ok: true, deleted: [cb], bookings: 1, missing: [] });
+    expect(h.db.payments.some((p: any) => p.receipt_code === cb)).toBe(false);
+    expect(h.db.bookings.some((x: any) => x.id === pb.booking_id)).toBe(false);
+    expect(h.db.admin_audit_logs.some((x: any) => x.entity_id === pb.id || x.entity_id === pb.booking_id)).toBe(false);
+    const log = h.db.admin_audit_logs.filter((x: any) => x.action === 'RECEIPT_PURGED');
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({ staff_login: 'boss' });
+    expect(log[0].new_data).toMatchObject({ receipt_code: cb, amount: 250000, reason: 'P2 da 2 marta chiqarilgan' });
+    /* ishlatilgani joyida, ro'yxatda faqat u */
+    expect(h.db.payments.some((p: any) => p.receipt_code === ca)).toBe(true);
+    const r = await list(admin);
+    expect(r.body.receipts.map((x: any) => x.code)).toEqual([ca]);
+  });
+});
