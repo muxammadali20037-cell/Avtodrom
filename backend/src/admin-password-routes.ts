@@ -670,15 +670,26 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
       }
 
       const now = new Date().toISOString();
-      const rows = await supabaseRest<any[]>('payments', {
-        method: 'PATCH', headers: { Prefer: 'return=representation' },
-        query: `?id=eq.${q(id)}&status=eq.paid`,
-        /* payments jadvalida updated_at / refunded_* ustunlari YO'Q (10.12:
-           «Could not find the 'updated_at' column» — bekor qilish ishlamagan).
-           Faqat holat o'zgaradi; sabab, kim va qachon — amallar tarixida
-           (PAYMENT_REFUNDED). */
-        body: JSON.stringify({ status: 'refunded' }),
-      });
+      /* payments: updated_at ustuni YO'Q, refunded_* ustunlari esa bor va
+         payments_refund_check ularni talab qiladi (10.12, prod xatolari).
+         Ehtiyot uchun: «Could not find the 'x' column» bo'lsa — o'sha
+         ustunsiz qayta urinadi (status hech qachon olib tashlanmaydi). */
+      const patch: Record<string, unknown> = { status: 'refunded', refunded_at: now, refund_reason: reason, refunded_by: me.login };
+      let rows: any[] = [];
+      for (let i = 0; i < 4; i++) {
+        try {
+          rows = await supabaseRest<any[]>('payments', {
+            method: 'PATCH', headers: { Prefer: 'return=representation' },
+            query: `?id=eq.${q(id)}&status=eq.paid`,
+            body: JSON.stringify(patch),
+          });
+          break;
+        } catch (e: any) {
+          const col = /Could not find the '([a-z_]+)' column/.exec(String(e?.message || ''))?.[1];
+          if (col && col !== 'status' && col in patch) { delete patch[col]; continue; }
+          throw e;
+        }
+      }
       if (!rows.length) {
         // status=eq.paid sharti tushmadi — kimdir bir vaqtda bekor qilgan
         return reply.code(409).send({ ok: false, error: 'To‘lov holati o‘zgargan, sahifani yangilang' });

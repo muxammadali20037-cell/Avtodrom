@@ -155,7 +155,8 @@ function applyFilters(rows: any[], query: string): any[] {
 const STRICT_COLS: Record<string, Set<string>> = {
   payments: new Set(['id', 'booking_id', 'customer_id', 'amount', 'currency', 'provider', 'provider_payment_id', 'status', 'paid_at',
     'created_at', 'method', 'receipt_code', 'receipt_printed_at', 'cashier_id', 'note', 'cash_amount', 'card_amount', 'shift_id', 'register_id',
-    'short_code' /* prod'da bor (ochiq chek 4 xonali raqami), sxema faylida yo'q */]),
+    /* prod'da bor, sxema faylida yo'q: ochiq chek 4 xonali raqami; bekor qilish ma'lumoti */
+    'short_code', 'refunded_at', 'refund_reason', 'refunded_by']),
 };
 
 export async function makeHarness(): Promise<Harness> {
@@ -252,6 +253,11 @@ export async function makeHarness(): Promise<Harness> {
     if ((method === 'POST' || method === 'PATCH') && STRICT_COLS[table] && body) {
       const bad = (Array.isArray(body) ? body : [body]).flatMap((it: any) => Object.keys(it || {})).find((k) => !STRICT_COLS[table].has(k));
       if (bad) return { ok: false, status: 400, text: async () => JSON.stringify({ code: 'PGRST204', message: `Could not find the '${bad}' column of '${table}' in the schema cache` }), headers: H } as any;
+    }
+
+    /* prod: payments_refund_check — 'refunded' holatida sabab va vaqt bo'lishi shart (10.12) */
+    if (method === 'PATCH' && table === 'payments' && body?.status === 'refunded' && (!body.refunded_at || !body.refund_reason)) {
+      return { ok: false, status: 400, text: async () => JSON.stringify({ code: '23514', message: 'new row for relation "payments" violates check constraint "payments_refund_check"' }), headers: H } as any;
     }
 
     if (method === 'POST') {

@@ -318,6 +318,10 @@ describe('To‘lovni bekor qilish', () => {
 
     const pay = h.db.payments[0];
     expect(pay.status).toBe('refunded');
+    expect(pay.refund_reason).toBe('Xato chek chiqarildi');
+    expect(pay.refunded_by).toBe('boss');
+    expect(pay.refunded_at).toBeTruthy();
+    expect('updated_at' in pay).toBe(false);   // prod'da bunday ustun yo'q
     const log = h.db.admin_audit_logs.find((x: any) => x.action === 'PAYMENT_REFUNDED');
     expect(log.new_data).toMatchObject({ status: 'refunded', reason: 'Xato chek chiqarildi', by: 'boss', receipt_code: 'AVD-TEST-1' });
     expect(pay.amount).toBe(250000);        // summa o'zgarmaydi — tarix saqlanadi
