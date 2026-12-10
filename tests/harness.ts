@@ -152,6 +152,12 @@ function applyFilters(rows: any[], query: string): any[] {
   return out.slice(offset, offset + cap);
 }
 
+const STRICT_COLS: Record<string, Set<string>> = {
+  payments: new Set(['id', 'booking_id', 'customer_id', 'amount', 'currency', 'provider', 'provider_payment_id', 'status', 'paid_at',
+    'created_at', 'method', 'receipt_code', 'receipt_printed_at', 'cashier_id', 'note', 'cash_amount', 'card_amount', 'shift_id', 'register_id',
+    'short_code' /* prod'da bor (ochiq chek 4 xonali raqami), sxema faylida yo'q */]),
+};
+
 export async function makeHarness(): Promise<Harness> {
   const db = emptyDb();
   const telegram: Array<{ chat: number; text: string; markup?: any; parse?: string; method?: string }> = [];
@@ -238,6 +244,14 @@ export async function makeHarness(): Promise<Harness> {
       const last = rows.length ? from + rows.length - 1 : 0;
       H.set('content-range', `${from}-${last}/${all.length}`);
       return { ok: true, status: 200, text: async () => JSON.stringify(rows), headers: H } as any;
+    }
+
+    /* Haqiqiy bazadagi ustunlar (supabase/migrations/00000000000000_current_schema.sql):
+       yo'q ustunga yozish production'da «Could not find the 'x' column» (400) beradi —
+       testda ham shunday bo'lsin (10.12: chekni bekor qilish updated_at sabab ishlamagan). */
+    if ((method === 'POST' || method === 'PATCH') && STRICT_COLS[table] && body) {
+      const bad = (Array.isArray(body) ? body : [body]).flatMap((it: any) => Object.keys(it || {})).find((k) => !STRICT_COLS[table].has(k));
+      if (bad) return { ok: false, status: 400, text: async () => JSON.stringify({ code: 'PGRST204', message: `Could not find the '${bad}' column of '${table}' in the schema cache` }), headers: H } as any;
     }
 
     if (method === 'POST') {

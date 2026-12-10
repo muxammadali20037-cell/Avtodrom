@@ -4237,6 +4237,7 @@ ACT.rcopen = el => {
     <button class="btn btn-primary" style="margin-top:14px" data-act="rcprint" data-code="${esc(r.code)}">${I('print', 20)} Qayta chop etish</button>
     ${r.own === false ? `<div class="note" style="margin-top:10px">${esc(r.register || 'Boshqa')} kassa cheki — ko‘rish va qayta chop etish mumkin. Bekor qilish yoki bo‘lish — o‘sha kassada.</div>` : ''}
     ${r.own !== false && (r.state === 'active' || r.state === 'no_show') && r.payment_id ? `<button class="btn btn-danger" style="margin-top:10px" data-act="rccancel" data-code="${esc(r.code)}">${I('x', 18, 2.4)} Chekni bekor qilish</button>` : ''}
+    ${isAdmin() && r.payment_id && ['active', 'no_show', 'cancelled'].includes(r.state) && !r.used_at ? `<button class="btn btn-white" style="margin-top:10px;color:var(--danger)" data-act="rcpurge" data-code="${esc(r.code)}">${I('x', 18, 2.4)} Bazadan butunlay o‘chirish</button>` : ''}
     ${(() => { const n = splitN(r); return n ? `<button class="btn btn-soft" style="margin-top:10px" data-act="rcsplit" data-code="${esc(r.code)}" data-n="${n}">${I('lock', 18, 2.2)} ${n} ta 1 soatlik chekka bo‘lish</button>
       <div class="muted" style="font-size:12.5px;margin-top:6px">Maxsus parol bilan. Summa o‘zgarmaydi — ${n} ta ochiq chek (istalgan kun, istalgan instruktor), har biri ${esc(money(Math.round(r.amount / n)))}.</div>` : ''; })()}`);
 };
@@ -4307,6 +4308,29 @@ ACT.rccancel = el => {
   };
 };
 ACT.rcreason = el => { const i = $('rxWhy'); if (i) { i.value = el.dataset.v; i.focus(); } };
+/* Takror / xato chekni bazadan butunlay o'chirish (10.12) — faqat admin,
+   faqat ishlatilmagan chek. Server ham tekshiradi (purge-receipt). */
+ACT.rcpurge = el => {
+  const r = (RC.d?.receipts || []).find(x => x.code === el.dataset.code); if (!r) return;
+  openSheet(`<h3>Bazadan butunlay o‘chirish</h3>
+    <p class="lead">${esc(r.code)} · ${esc(r.customer?.full_name || 'Mijoz')} · <b>${esc(money(r.amount))}</b><br>Chek va unga bog‘langan dars o‘chadi: tushumdan, hisobotlardan va cheklar ro‘yxatidan chiqadi. <b>Qaytarib bo‘lmaydi.</b></p>
+    <div class="chips" style="margin-bottom:10px;flex-wrap:wrap;overflow:visible">${['Ikki marta chiqarildi', 'Xato chek chiqarildi'].map(t => `<button class="chip" data-act="rcreason" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <label class="field"><span>Sabab</span><input class="input" id="rxWhy" maxlength="200" placeholder="Sababni yozing"></label>
+    <div id="rxErr" class="note err hidden" style="margin-top:10px;font-size:13.5px"></div>
+    <div class="btn-row" style="margin-top:14px"><button class="btn btn-soft" data-act="sheetx">Ortga</button><button class="btn btn-danger" id="rxOk">O‘chirish</button></div>`);
+  const ok = $('rxOk'), err = $('rxErr');
+  ok.onclick = async () => {
+    const why = String($('rxWhy').value || '').trim();
+    const show = m => { err.textContent = m; err.classList.remove('hidden'); };
+    if (why.length < 3) return show('Sababni yozing yoki tanlang');
+    busyBtn(ok, true, 'O‘chirilmoqda');
+    try{
+      await post('/api/admin/cashier/purge-receipt', { codes: [r.code], reason: why, confirm: true });
+      closeSheet(); toast('Chek bazadan o‘chirildi');
+      RC.d = null; loadReceipts(true); refreshCounts?.();
+    }catch(e){ busyBtn(ok, false); show(e.message); }
+  };
+};
 
 /* =========================================================================
    JARAYONDA — hozir haydayotganlar

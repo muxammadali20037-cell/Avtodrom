@@ -318,8 +318,8 @@ describe('To‘lovni bekor qilish', () => {
 
     const pay = h.db.payments[0];
     expect(pay.status).toBe('refunded');
-    expect(pay.refund_reason).toBe('Xato chek chiqarildi');
-    expect(pay.refunded_by).toBe('boss');
+    const log = h.db.admin_audit_logs.find((x: any) => x.action === 'PAYMENT_REFUNDED');
+    expect(log.new_data).toMatchObject({ status: 'refunded', reason: 'Xato chek chiqarildi', by: 'boss', receipt_code: 'AVD-TEST-1' });
     expect(pay.amount).toBe(250000);        // summa o'zgarmaydi — tarix saqlanadi
   });
 
@@ -331,7 +331,7 @@ describe('To‘lovni bekor qilish', () => {
       cookie: admin, payload: { reason: 'Ikkinchi' },
     });
     expect(r.status).toBe(409);
-    expect(h.db.payments[0].refund_reason).toBe('Birinchi');
+    expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'PAYMENT_REFUNDED').map((x: any) => x.new_data.reason)).toEqual(['Birinchi']);
   });
 
   it('bronni ham bekor qiladi', async () => {

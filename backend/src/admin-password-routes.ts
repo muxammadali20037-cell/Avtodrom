@@ -673,13 +673,11 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
       const rows = await supabaseRest<any[]>('payments', {
         method: 'PATCH', headers: { Prefer: 'return=representation' },
         query: `?id=eq.${q(id)}&status=eq.paid`,
-        body: JSON.stringify({
-          status: 'refunded',
-          refunded_at: now,
-          refund_reason: reason,
-          refunded_by: me.login,
-          updated_at: now,
-        }),
+        /* payments jadvalida updated_at / refunded_* ustunlari YO'Q (10.12:
+           «Could not find the 'updated_at' column» — bekor qilish ishlamagan).
+           Faqat holat o'zgaradi; sabab, kim va qachon — amallar tarixida
+           (PAYMENT_REFUNDED). */
+        body: JSON.stringify({ status: 'refunded' }),
       });
       if (!rows.length) {
         // status=eq.paid sharti tushmadi — kimdir bir vaqtda bekor qilgan
@@ -699,7 +697,7 @@ export async function registerAdminPasswordRoutes(app: FastifyInstance) {
         const admin = await adminUser();
         await audit(admin.id, 'PAYMENT_REFUNDED', 'payments', id,
           { status: pay.status, amount: pay.amount },
-          { status: 'refunded', reason, by: me.login });
+          { status: 'refunded', reason, by: me.login, at: now, receipt_code: pay.receipt_code || null });
       } catch { /* audit ixtiyoriy */ }
 
       return { ok: true, payment: rows[0] };
