@@ -673,3 +673,26 @@ describe('Instruktor boti — o‘chirilgan profil', () => {
     expect(await say('ertaga 901234567 14:00', 555001)).toMatch(/faqat tasdiqlangan instruktorlar/);
   });
 });
+
+describe('Instruktor boti — kun va oy nomi bilan sana (11.12)', () => {
+  const T0 = '2026-12-11';
+  const p = (t: string) => parseBotText(t, T0) as any;
+  it('«14 декабрь соат 8:00» — 14-dekabr, bugun emas (avval «08:00 o‘tib ketgan» degan)', () => {
+    expect(p('14 декабрь соат 8:00 с категорияга тел 912510216'))
+      .toMatchObject({ kind: 'book', date: '2026-12-14', h0: 8, h1: 9, cat: 'C', phone: '+998912510216', name: null });
+  });
+  it('lotin, kirill, rus; oy oldin ham, keyin ham', () => {
+    expect(p('14-dekabr 8:00 901234567')).toMatchObject({ kind: 'book', date: '2026-12-14', h0: 8 });
+    expect(p('14 dekabrga 9:00 901234567 B toifali')).toMatchObject({ kind: 'book', date: '2026-12-14', cat: 'B', name: null });
+    expect(p('dekabr 14 soat 9 901234567')).toMatchObject({ kind: 'book', date: '2026-12-14', h0: 9 });
+    expect(p('14 декабря в 10:00 901234567')).toMatchObject({ kind: 'book', date: '2026-12-14', h0: 10 });
+    expect(p('бекор 14 декабрь 8:00')).toMatchObject({ kind: 'cancel', date: '2026-12-14', h0: 8 });
+  });
+  it('kecha, noto‘g‘ri kun, uzoq kun, ikki xil kun — aniq javob; «2 marta» — sana emas', () => {
+    expect(p('10 dekabr 10:00 901234567').error).toMatch(/O‘tgan kunga/);
+    expect(p('31 noyabr 10:00 901234567').error).toMatch(/Sana noto‘g‘ri/);
+    expect(p('15 yanvar 10:00 901234567').error).toMatch(/kun oldinga/);
+    expect(p('ertaga 14 dekabr 9:00 901234567').error).toMatch(/ikki xil/);
+    expect(p('2 marta 14:00 901234567')).toMatchObject({ kind: 'book', date: T0, h0: 14 });
+  });
+});

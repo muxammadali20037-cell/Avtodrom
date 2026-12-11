@@ -54,6 +54,14 @@ const WEEKDAYS: [RegExp, number][] = [
   [/(^|\s)(yakshanba|якшанба|воскресенье)(?=[\s,.!]|$)/u, 0],
 ];
 
+/* Oy nomlari (11.12): «14 dekabr», «14-dekabrga», «14 декабрь», «14 декабря», «dekabr 14».
+   Lotincha «marta» («2 marta» — ikki marta) oy emas. */
+const MONTH_RES: RegExp[] = [
+  ['yanvar', 'январ'], ['fevral', 'феврал'], ['mart', 'март'], ['aprel', 'апрел'], ['may', 'ма(?=[йяе])'], ['iyun', 'июн'],
+  ['iyul', 'июл'], ['avgust', 'август'], ['sentabr|sentyabr', 'сентябр'], ['oktabr|oktyabr', 'октябр'], ['noyabr', 'ноябр'], ['dekabr', 'декабр'],
+].map(([lat, cyr]) => new RegExp(`^(?:(?:${lat})(?:da|ga|dan|gacha|ning)?|(?:${cyr})[ьяеайи]?(?:да|га|дан|гача|нинг)?)$`, 'u'));
+const monthOf = (w: string) => { const i = MONTH_RES.findIndex((re) => re.test(w)); return i < 0 ? 0 : i + 1; };
+
 /* ---------- so'zlar: yarim soat, bekor, ko'chirish, son so'zlari ---------- */
 /* Bekor qilish so'zlari — xabarning ISTALGAN joyida («bekor 14:00», «ertaga 14:00 ni bekor qiling»,
    «901234567 otmen», «удали 14:00»). Faqat aniq so'z shakllari: «bekorga», «Udalov», «o'chirmang» — bekor emas. */
@@ -136,6 +144,32 @@ export function parseBotText(raw: string, today: string): BotCmd {
     seen.add(date);
     cut(re);
     break;
+  }
+  /* «14 dekabr», «14-декабрь», «dekabr 14» — kun va oy nomi (11.12: «14 декабрь соат 8:00» bugungi 8:00 deb o'qilgan) */
+  {
+    let mm: { at: string; d: number; m: number } | null = null;
+    for (const x of s.matchAll(/(^|\s)(\d{1,2})\s*[-.]?\s*(\p{L}+)(?=[\s,.!]|$)/gu)) {
+      const m = monthOf(x[3]); if (m) { mm = { at: x[0], d: Number(x[2]), m }; break; }
+    }
+    if (!mm) for (const x of s.matchAll(/(^|\s)(\p{L}+)\s*[-.]?\s*(\d{1,2})(?![\d:.])(?=[\s,]|$)/gu)) {
+      const m = monthOf(x[2]); if (m) { mm = { at: x[0], d: Number(x[3]), m }; break; }
+    }
+    if (mm) {
+      const { d, m } = mm;
+      let y = Number(today.slice(0, 4));
+      const mk = (yy: number) => `${yy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      let cand = mk(y);
+      if (cand < addDaysYmd(today, -1)) { y++; cand = mk(y); }
+      const check = new Date(`${cand}T12:00:00Z`);
+      /* «ertaga 15:00 901234567 30-may» — kun allaqachon aytilgan, oy-sana esa bron oynasidan tashqarida: izoh, sana emas */
+      const far = cand < today || cand > addDaysYmd(today, MAX_DAYS);
+      if (!(seen.size && far)) {
+        if (d < 1 || Number.isNaN(check.getTime()) || check.getUTCDate() !== d) return { kind: 'help', error: 'Sana noto‘g‘ri' };
+        date = cand;
+        seen.add(date);
+        s = s.replace(mm.at, ' ');
+      }
+    }
   }
   /* Faqat nuqta bilan: «12.10». «3/10» — Excel'dagi «10 tadan 3-dars» belgisi, sana emas */
   const dm = /(^|\s)(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4}))?(?=[\s,]|$)/.exec(s);
@@ -233,7 +267,7 @@ export function parseBotText(raw: string, today: string): BotCmd {
 
   /* --- toifa: «/C», «C toifa», katta lotin harfi --- */
   let cat: 'A' | 'B' | 'C' | null = null;
-  const c1 = /\/\s*([abcавс])(?=[\s,./]|$)/iu.exec(s) || /(^|\s)([abcавс])\s*(?:toifa|тоифа|kat|кат)/iu.exec(s);
+  const c1 = /\/\s*([abcавс])(?=[\s,./]|$)/iu.exec(s) || /(^|\s)([abcавс])\s*(?:toifa|тоифа|kat|кат)\p{L}*/iu.exec(s);
   if (c1) { cat = CYR[(c1[2] || c1[1]).toLowerCase()] || null; s = s.replace(c1[0], ' '); }
   else {
     const up = /(^|\s)([ABC])(?=[\s,]|$)/.exec(` ${text} `);
