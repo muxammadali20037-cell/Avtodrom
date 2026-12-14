@@ -125,7 +125,7 @@ describe('Chekni istalgan instruktor uradi', () => {
     expect(h.db.admin_audit_logs.some((x: any) => x.action === 'BOOKING_TRANSFERRED_BY_SCAN')).toBe(true);
   });
 
-  it('toifa mos kelmasa — urolmaydi; o‘sha vaqtda o‘z broni bo‘lsa HAM uradi (faqat eslatma)', async () => {
+  it('toifa mos kelmasa — urolmaydi; o‘sha vaqtda o‘z broni bo‘lsa HAM uradi, keyingi bronlar saqlanadi (14.12)', async () => {
     const { id, code } = paidBooking({ ins: 'ip-a' });
     const c = await C('POST', '/api/instructor/scan/start', { code });
     expect(c.status).toBe(409);
@@ -140,14 +140,17 @@ describe('Chekni istalgan instruktor uradi', () => {
       start_at: s1, end_at: e1, booking_date: s1, duration_minutes: 60, category: 'B' });
     const b = await B('POST', '/api/instructor/scan/start', { code });
     expect(b.status).toBe(200);
-    expect(b.body.warning).toMatch(/bo‘shatildi/);
+    expect(b.body.warning).toMatch(/keyingi bron bor — u saqlandi/);
     expect(bk(id)).toMatchObject({ status: 'in_progress', instructor_id: 'ip-b' });
-    expect(bk('b-phone')).toMatchObject({ status: 'cancelled' });                // vaqt bo'shadi
-    expect(bk(own.id)).toMatchObject({ status: 'confirmed', instructor_id: null }); // chek yaroqli, instruktorsiz
+    /* 10 daqiqadan keyingi telefon broni va 30 daqiqadan keyingi chek — O'CHMAYDI;
+       urilgan dars jadvalda keyingi bron boshlanguncha turadi */
+    expect(bk('b-phone')).toMatchObject({ status: 'confirmed', instructor_id: 'ip-b' });
+    expect(bk(own.id)).toMatchObject({ status: 'confirmed', instructor_id: 'ip-b' });
+    expect(bk(id).end_at).toBe(s0);
     expect(bk('b-ns').status).toBe('no_show');                                     // holati o'zgarmaydi
     expect(Date.parse(bk('b-ns').end_at)).toBeLessThanOrEqual(Date.parse(bk(id).start_at)); // faqat vaqti qisqardi
     expect(Date.parse(bk('b-ns').end_at)).toBeGreaterThan(Date.parse(s1));
-    expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'BOOKING_FREED_BY_SCAN').length).toBe(3);
+    expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'BOOKING_FREED_BY_SCAN').length).toBe(1);
   });
 
   it('boshlangan darsning chekini boshqasi urolmaydi', async () => {
@@ -382,5 +385,44 @@ describe('Hisobot — urilgan chek bo‘yicha', () => {
     Object.assign(bk(later.id), { status: 'completed', arrived_at: new Date(Date.now() + 10 * 60000).toISOString() });
     const l2 = await loadLedger({ from: new Date(Date.now() - 5 * 3600e3), to: new Date(Date.now() + 3600e3) });
     expect(l2.rows.map((r) => r.booking_id).sort()).toEqual([old.id, now.id].sort());
+  });
+});
+
+describe('Kassa cheki urilganda keyingi bron o‘chmaydi (14.12)', () => {
+  it('9:20 da urilgan 1 soatlik chek 10:00 dagi bronni saqlaydi; 10:00 chek urilganda oldingi dars yopiladi', async () => {
+    const walk = paidBooking({ ins: null });                                     // instruktorsiz kassa cheki
+    const s0 = new Date(Date.now() + 40 * 60000).toISOString(), e0 = new Date(Date.now() + 100 * 60000).toISOString();
+    h.db.bookings.push({ id: 'b-next', customer_id: 'u-cust2', instructor_id: 'ip-a', status: 'confirmed', source: 'app',
+      start_at: s0, end_at: e0, booking_date: s0, duration_minutes: 60, category: 'B', pickup_code: 'AVD-7777' });
+
+    const r = await A('POST', '/api/instructor/scan/start', { code: walk.code });
+    expect(r.status).toBe(200);
+    expect(r.body.warning).toMatch(/keyingi bron bor — u saqlandi/);
+    expect(bk('b-next')).toMatchObject({ status: 'confirmed', instructor_id: 'ip-a' });
+    expect(bk(walk.id)).toMatchObject({ status: 'in_progress', instructor_id: 'ip-a', end_at: s0, duration_minutes: 60 });
+    expect(h.db.attendance_verifications[0]).toMatchObject({ booking_id: walk.id });
+    expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'BOOKING_FREED_BY_SCAN')).toHaveLength(0);
+
+    /* 10:00 bo'ldi: bron qilgan o'quvchi chek bilan keldi — oldingi dars yopiladi, yangisi boshlanadi */
+    bk(walk.id).end_at = new Date(Date.now() - 60000).toISOString();
+    bk('b-next').start_at = new Date(Date.now() - 30000).toISOString();
+    bk('b-next').booking_date = bk('b-next').start_at;
+    h.db.payments.push({ id: 'pay-next', booking_id: 'b-next', customer_id: 'u-cust2', amount: 250000, status: 'paid', method: 'cash',
+      cash_amount: 250000, card_amount: 0, receipt_code: 'AVD-261008-NEXT1', register_id: 'reg-p1', paid_at: new Date().toISOString() });
+    const n = await A('POST', '/api/instructor/scan/start', { code: 'AVD-261008-NEXT1' });
+    expect(n.status).toBe(200);
+    expect(bk(walk.id).status).toBe('completed');
+    expect(bk('b-next').status).toBe('in_progress');
+  });
+
+  it('o‘quvchining o‘zining keyingi broni (shu odam chek olib kelgan) — avvalgidek bo‘shatiladi', async () => {
+    const walk = paidBooking({ ins: null });
+    const s0 = new Date(Date.now() + 30 * 60000).toISOString(), e0 = new Date(Date.now() + 90 * 60000).toISOString();
+    h.db.bookings.push({ id: 'b-self', customer_id: 'u-cust', instructor_id: 'ip-a', status: 'confirmed', source: 'app',
+      start_at: s0, end_at: e0, booking_date: s0, duration_minutes: 60, category: 'B', pickup_code: 'AVD-7778' });
+    const r = await A('POST', '/api/instructor/scan/start', { code: walk.code });
+    expect(r.status).toBe(200);
+    expect(bk('b-self').status).toBe('cancelled');
+    expect(Date.parse(bk(walk.id).end_at) - Date.parse(bk(walk.id).start_at)).toBe(60 * 60000);
   });
 });

@@ -622,6 +622,17 @@ async function startPaidLesson(o: { user: any; ip: any; tgId: number; found: Fou
   /* Oldingi dars yakunlanmagan bo'lsa yangisini boshlab bo'lmaydi
      (bazada ham unique indeks bor). Vaqti tugagan bo'lsa — yopamiz. */
   let active = activeRow && String(activeRow.id) !== String(booking.id) ? activeRow : null;
+  /* Keyingi bron tufayli jadvalda qisqartirilgan dars (14.12): o'sha bron vaqti
+     keldi va instruktor yangi chekni uryapti — oldingi dars shu yerda yopiladi */
+  if (active && Number.isFinite(Date.parse(active.end_at)) && Date.parse(active.end_at) <= nowMs
+      && Date.parse(active.end_at) < Date.parse(active.arrived_at || active.start_at) + minutesOf(active) * 60000) {
+    const closed = await supabaseRest<any[]>('bookings', {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      query: `?id=eq.${q(String(active.id))}&status=eq.in_progress`,
+      body: JSON.stringify({ status: 'completed', departed_at: now, updated_at: now }),
+    }).catch(() => [] as any[]);
+    if (closed?.length) active = null;
+  }
   if (active && Date.parse(active.arrived_at || active.start_at) + minutesOf(active) * 60000 <= nowMs) {
     const { finishDueLessons } = await import('./lesson-ledger.js');
     await finishDueLessons(nowMs).catch(() => null);
@@ -634,10 +645,30 @@ async function startPaidLesson(o: { user: any; ip: any; tgId: number; found: Fou
       : null;
     return fail(409, `Avvalgi dars yakunlanmagan${who ? ` (${who})` : ''}. Avval uni yakunlang, keyin yangisini boshlang.`, { active_booking_id: active.id });
   }
-  /* BRON BO'LSA HAM CHEK URILADI — vaqt bo'shatiladi. Ko'pincha bron
+  /* KEYINGI BRON SAQLANADI (14.12, rahbar): 9:20 da urilgan 1 soatlik chek
+     10:00 dagi boshqa o'quvchining bronini o'chirmaydi. Dars jadvalda keyingi
+     bron boshlanguncha turadi; chek puli va daqiqasi (hisob) o'zgarmaydi. */
+  let winEndF = winEnd, nextAt: number | null = null;
+  if (move) {
+    const sameCust = (r: any) => !!booking.customer_id && String(r.customer_id || '') === String(booking.customer_id);
+    const later = clashRows.filter((r) => String(r.instructor_id || '') === String(ip.id) && !sameCust(r)
+      && ['pending', 'confirmed'].includes(String(r.status)) && Date.parse(r.start_at) >= nowMs + 60000);
+    if (later.length) {
+      nextAt = Math.min(...later.map((r) => Date.parse(r.start_at)));
+      if (nextAt < Date.parse(winEnd)) winEndF = new Date(nextAt).toISOString(); else nextAt = null;
+    }
+  }
+  const endF = Date.parse(winEndF);
+  const clashNow = clashRows.filter((r) => Date.parse(r.start_at) < endF && Date.parse(r.end_at) > Date.parse(winStart));
+
+  /* BRON BO'LSA HAM CHEK URILADI — HOZIRGI vaqt bo'shatiladi. Ko'pincha bron
      qilgan o'quvchi kassaga «brondan keldim» demay, oddiy chek oladi. */
-  const freed = await freeSlotForScan(ip, booking, clashRows, nowMs, Date.parse(winStart));
-  const warning = freed.length ? `Shu vaqtdagi bron bo‘shatildi: ${freed.join(', ')}` : null;
+  const freed = await freeSlotForScan(ip, booking, clashNow, nowMs, Date.parse(winStart));
+  const hmT = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+  const warning = [
+    freed.length ? `Shu vaqtdagi bron bo‘shatildi: ${freed.join(', ')}` : '',
+    nextAt ? `${hmT(nextAt)} da keyingi bron bor — u saqlandi. Bu darsni ${hmT(nextAt)} gacha tugating.` : '',
+  ].filter(Boolean).join(' · ') || null;
 
   const fromId = !mine && booking.instructor_id ? String(booking.instructor_id) : null;
   const insName = String(user?.full_name || '').trim() || null;
@@ -650,7 +681,7 @@ async function startPaidLesson(o: { user: any; ip: any; tgId: number; found: Fou
         status: 'in_progress', arrived_at: now, updated_at: now,
         ...(mine ? {} : { instructor_id: ip.id, ...(insName ? { instructor_name: insName } : {}) }),
         /* Ochiq chek yoki kech urilgan chek — dars HOZIR boshlanadi */
-        ...(move ? { start_at: winStart, end_at: winEnd, booking_date: winStart } : {}),
+        ...(move ? { start_at: winStart, end_at: winEndF, booking_date: winStart } : {}),
       }),
     });
   } catch (e: any) {

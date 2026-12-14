@@ -122,6 +122,7 @@ const LOCK_MSG: Record<string, string> = {
   completed: 'Dars tugagan — katakni o‘zgartirib bo‘lmaydi.',
   no_show: 'Bron «Kelmagan» deb yopilgan — katakni o‘chirib bo‘lmaydi. Katakni tanlang va «Ko‘chirish» yoki «Bekor qilish» tugmasini bosing.',
   bk: 'Bu soatda boshqa bron bor (Mini App, qo‘lda bron yoki kassa). Avval o‘sha bronni bekor qiling.',
+  kassa: 'Bu vaqtda instruktor kassa cheki bilan dars o‘tyapti (u jadvalda ko‘rinmaydi). Boshqa soatni tanlang.',
   own: 'Instruktor bu soatni o‘zi yopgan.',
   off: 'Ish grafigi bo‘yicha instruktor bu vaqtda ishlamaydi.',
 };
@@ -135,18 +136,27 @@ function bkOut(st: State, b: any) {
   };
 }
 
+/* Kassada chiqarilgan chek bilan dars (bronsiz kelgan, avtoshkola cheki) —
+   grafikda KO'RINMAYDI (14.12, rahbar). Hisobga olinadi, faqat jadvalga
+   tushmaydi. Grafikda: o'zi (Mini App), bot, admin va kassa raqam yozib
+   qilgan bronlar. Vaqt baribir band — u yerga yozib bo'lmaydi («kassa»). */
+const CHEQUE_SRC = new Set(['walk_in', 'avtodrom12', 'school']);
+const chequeOnly = (st: State, b: any) => CHEQUE_SRC.has(String(b?.source || '')) && !st.refs.has(String(b.id));
+
 /** Bitta katakning holati: Excel yozuvi, boshqa bron, instruktor yopgan, grafik bo'yicha dam. */
 function cellInfo(st: State, ins: string, h: number) {
   const key = cellKey(ins, h);
   const s = hourStartMs(st.date, h), e = s + 3600e3;
   const sc: SheetCell | undefined = st.sheet.cells[key];
   const own = sc?.b ? st.byId.get(sc.b) : null;
-  let foreign: any = null, best = 0;
+  let foreign: any = null, best = 0, cheque = false;
   for (const b of st.day) {
     if (String(b.instructor_id) !== ins || (own && String(b.id) === String(own.id))) continue;
     if (sc?.b === String(b.id)) continue;
     if (st.refs.has(String(b.id)) && (st.refs.get(String(b.id)) || []).includes(key)) continue;
     const ov = Math.min(e, Date.parse(b.end_at)) - Math.max(s, Date.parse(b.start_at));
+    if (ov <= 0) continue;
+    if (chequeOnly(st, b)) { cheque = true; continue; }
     if (ov > best) { best = ov; foreign = b; }
   }
   const bl = (st.blocks.get(ins) || []).filter((x) => Date.parse(x.start_at) < e && Date.parse(x.end_at) > s);
@@ -160,6 +170,7 @@ function cellInfo(st: State, ins: string, h: number) {
         ...(lock ? { lock } : {}), ...(!own && (ownBlk || offBlk) ? { warn: offBlk ? 'off' : 'own' } : {}) } };
   }
   if (foreign) return { key, s, e, sc, own: null, foreign, lock: 'bk', out: { k: 'bk', bk: bkOut(st, foreign), lock: 'bk' } };
+  if (cheque) return { key, s, e, sc, own: null, foreign: null, lock: 'kassa', out: null };
   if (ownBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'own', out: { k: 'own', lock: 'own' } };
   if (offBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'off', out: { k: 'off', lock: 'off' } };
   return { key, s, e, sc, own: null, foreign: null, lock: null, out: null };

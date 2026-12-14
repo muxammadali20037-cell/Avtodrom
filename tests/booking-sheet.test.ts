@@ -428,3 +428,29 @@ describe('Excel bron — boshlanib ketgan soatga bron yo‘q', () => {
     expect(active()).toHaveLength(0);
   });
 });
+
+describe('Kassa cheki grafikka tushmaydi (14.12)', () => {
+  it('kassada chiqarilgan chek (walk_in, avtoshkola) ko‘rinmaydi; Mini App va Excel bron ko‘rinadi; band vaqtga yozib bo‘lmaydi', async () => {
+    const add = (id: string, src: string, s: string, e: string, extra: any = {}) => h.db.bookings.push({ id, customer_id: 'u-cust', instructor_id: 'ip-1',
+      status: 'confirmed', source: src, start_at: at(s), end_at: at(e), booking_date: at(s), duration_minutes: 60, category: 'B', pickup_code: `AVD-${id}`, ...extra });
+    add('w-kassa', 'walk_in', '09:00', '10:00');
+    add('w-school', 'avtodrom12', '11:00', '12:00');
+    add('w-app', 'app', '13:00', '14:00');
+    h.db.payments.push({ id: 'p-w', booking_id: 'w-kassa', status: 'paid', amount: 250000, receipt_code: 'AVD-X' });
+    await save({ [K('ip-1', 15)]: '994188549' });                                   // kassa/admin raqam yozib qilgan bron
+
+    const g = await get();
+    const ids = Object.values(g.body.cells).map((c: any) => c?.bk?.id).filter(Boolean);
+    expect(ids).not.toContain('w-kassa');
+    expect(ids).not.toContain('w-school');
+    expect(g.body.cells[K('ip-1', 9)]).toBeUndefined();
+    expect(g.body.cells[K('ip-1', 11)]).toBeUndefined();
+    expect(g.body.cells[K('ip-1', 13)]).toMatchObject({ k: 'bk', bk: { id: 'w-app', src: 'app' } });
+    expect(g.body.cells[K('ip-1', 15)]).toMatchObject({ k: 'sheet' });
+
+    /* jadvalda ko'rinmasa ham vaqt band — ustiga yozib bo'lmaydi */
+    const r = await save({ [K('ip-1', 9)]: '931112233' });
+    expect(r.body.result.errors[0].error).toMatch(/kassa cheki bilan dars/);
+    expect(h.db.bookings.find((b: any) => b.id === 'w-kassa').status).toBe('confirmed');
+  });
+});
