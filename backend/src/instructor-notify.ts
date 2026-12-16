@@ -92,6 +92,19 @@ export function dayModel(day: InsDay, now = Date.now()) {
         });
         lines.push(`<b>${hm(Date.parse(b.start) || c.start)}–${hm(end)}</b> ${tel(phone) || esc(o.t || '')}${name ? ` · ${esc(name)}` : ''}${b.code ? ` · ${esc(b.code)}` : ''}${b.paid ? ' · ✅' : ''}${app && b.src === 'app' ? ' · Mini App' : ''}${auto ? ' · 🚗 avtomat' : ''}`);
       }
+      /* shu soatning ikkinchi yarmidagi boshqa bron (16.12: 14:00 Mini App + 14:30 bot) */
+      const f = o.k === 'sheet' && o.fb && o.fb.min && o.fb.min < 60 && o.fb.src !== 'walk_in' && o.fb.src !== 'avtodrom12' ? o.fb : null;
+      if (f) {
+        const fs = Date.parse(f.start) || c.start, fe = Date.parse(f.end) || fs + 30 * 60000, fn = realName(f.name);
+        const last = rows[rows.length - 1];
+        last.sub = [last.sub, `+ ${hm(fs)} ${f.phone ? short(f.phone) : fn || 'bron'}`].filter(Boolean).join(' · ');
+        count++;
+        bookings.push({ start: fs, end: fe, phone: tel(f.phone || ''), name: fn, code: f.code || '', paid: !!f.paid, src: String(f.src || ''), status: String(f.status || ''), note: '' });
+        const fl = `<b>${hm(fs)}–${hm(fe)}</b> ${tel(f.phone || '')}${fn ? ` · ${esc(fn)}` : ''}${f.code ? ` · ${esc(f.code)}` : ''}${f.paid ? ' · ✅' : ''}${f.src === 'app' ? ' · Mini App' : ''}`;
+        /* vaqt tartibida: 14:00 (Mini App) 14:30 (bot) dan oldin */
+        if (!cont && fs < (Date.parse(b.start) || c.start)) lines.splice(lines.length - 1, 0, fl); else lines.push(fl);
+        bookings.sort((x, y) => x.start - y.start);
+      }
       prevId = b.id || '';
       continue;
     }

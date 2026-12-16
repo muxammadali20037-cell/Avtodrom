@@ -409,7 +409,8 @@ export async function controlBook(b: BookIn, deps: BookDeps, nowMs = Date.now())
     if (!c) throw new BookError('Soat noto‘g‘ri');
     if (c.end <= nowMs || (h === h0 && c.start <= nowMs)) throw new BookError(`${hm(h)} boshlanib ketgan — bu mijozga kassa chek beradi.`);
     if (c.sc) throw new BookError(`${hm(h)} band: «${c.sc.t}». Boshqa vaqtni tanlang.`, 409);
-    if (c.lock) throw new BookError(`${hm(h)}: ${c.lock === 'bk' ? 'bu soatda boshqa bron bor (Mini App, kassa yoki qo‘lda).' : SHEET_LOCK_MSG[c.lock] || 'band'}`, 409);
+    /* bir yarmi band soat: birinchi yarmi bo'sh bo'lsa — 30 daqiqalik bron (16.12) */
+    if (c.lock && !(c.free === 'a' && half && n === 1)) throw new BookError(`${hm(h)}: ${c.lock === 'bk' ? 'bu soatda boshqa bron bor (Mini App, kassa yoki qo‘lda).' : SHEET_LOCK_MSG[c.lock] || 'band'}`, 409);
   }
   const auto = b.auto === true || b.auto === 'true';
   const text = `${phone.slice(-9)}${cat !== defCat ? '/' + cat : ''}${half ? ' 30 MIN' : ''}${auto ? ' AVTOMAT' : ''}${name ? ' ' + name : ''}`;

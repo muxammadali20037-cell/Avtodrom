@@ -4,6 +4,13 @@ import { findUserByTelegram, instructorProfileForUser } from './identity.js';
 import { tashkentYmdOf, addDaysYmd } from './instructor-schedule.js';
 import { cellKey, parsePhone, parseHalf, parseAuto, nameFrom, prettyPhone, SHEET_FIRST_HOUR, SHEET_LAST_HOUR } from './booking-sheet.js';
 import { applySheetChanges, instructorDay, SHEET_LOCK_MSG } from './booking-sheet-routes.js';
+/** Bir yarmi band soat haqida bot matni: qaysi yarmi bo'sh va qanday yozish */
+const halfMsgBot = (free: 'a' | 'b', h: number) => {
+  const p = (n: number, m: number) => `${String(n).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  return free === 'b'
+    ? `${p(h, 0)}–${p(h, 30)} band, ${p(h, 30)}–${p(h + 1, 0)} bo‘sh. Yarim soatga yozing: «${p(h, 30)} 901234567».`
+    : `${p(h, 30)}–${p(h + 1, 0)} band, ${p(h, 0)}–${p(h, 30)} bo‘sh. Yarim soatga yozing: «${p(h, 0)} 30 min 901234567».`;
+};
 import { adminUser, audit } from './admin-password-routes.js';
 import { parseMenu, MENU_KEYBOARD, latinWords } from './instructor-bot-menu.js';
 
@@ -473,8 +480,11 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
         : `⚠️ ${dayText(cmd.date, today)} ${hText(h)} band: «${htmlEsc(c.sc.t)}». Boshqa vaqtni yozing.`);
       return true;
     }
-    if (c.lock) {
-      await send(token, chatId, `⚠️ ${hText(h)}: ${htmlEsc(c.lock === 'bk' ? 'bu soatda boshqa bron bor (Mini App yoki admin).' : SHEET_LOCK_MSG[c.lock] || 'band')}`);
+    /* 16.12: soatning bir yarmi band (masalan 14:00–14:30 Mini App) — ikkinchi yarmiga 30 daqiqalik bron bo'ladi */
+    const halfOk = !!c.free && hours.length === 1 && (cmd.half || off > 0) && (c.free === 'b') === (off === 30);
+    if (c.lock && !halfOk) {
+      await send(token, chatId, `⚠️ ${hText(h)}: ${htmlEsc(c.free && (c.lock === 'bk' || c.lock === 'kassa') ? halfMsgBot(c.free, h)
+        : c.lock === 'bk' ? 'bu soatda boshqa bron bor (Mini App yoki admin).' : SHEET_LOCK_MSG[c.lock] || 'band')}`);
       return true;
     }
   }

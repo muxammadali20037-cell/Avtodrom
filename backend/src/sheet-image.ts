@@ -19,7 +19,10 @@ import { fileURLToPath } from 'node:url';
  */
 
 /* publicSheetData() natijasidan kerakli qismi */
-export type SheetCell = { k: string; t?: string; name?: string | null; phone?: string | null; code?: string | null; status?: string | null; min?: number | null; paid?: boolean; src?: string | null; cat?: string | null };
+export type SheetCell = { k: string; t?: string; name?: string | null; phone?: string | null; code?: string | null; status?: string | null; min?: number | null; paid?: boolean; src?: string | null; cat?: string | null;
+  start?: string | null; end?: string | null;
+  /** shu soatning ikkinchi yarmidagi boshqa bron (16.12) */
+  fb?: Omit<SheetCell, 'k' | 'fb'> | null };
 export type SheetData = {
   date: string; hours: number[];
   instructors: Array<{ id: string; name: string; phone: string | null; group: string }>;
@@ -28,7 +31,9 @@ export type SheetData = {
 };
 
 export type BlockKind = 'bron' | 'app' | 'band' | 'own' | 'off';
-export type SheetBlock = { col: number; h0: number; h1: number; kind: BlockKind; main: string; sub: string; paid: boolean; live: boolean };
+export type SheetBlock = { col: number; h0: number; h1: number; kind: BlockKind; main: string; sub: string; paid: boolean; live: boolean;
+  /** yarim soatlik bron: a — soatning birinchi yarmi, b — ikkinchi yarmi */
+  half?: 'a' | 'b' };
 export type SheetPart = {
   title: string; line: string; part: string; footer: string;
   cols: Array<{ name: string; phone: string; color: string; group: string }>;
@@ -79,6 +84,27 @@ function label(c: SheetCell): { kind: BlockKind; id: string; main: string; sub: 
   return null;
 }
 
+/** 30 daqiqalik bronlar katakning o'z yarmida: 14:00 — yuqorida, 14:30 — pastda.
+    Bir katakda ikkita bo'lishi mumkin (Mini App 14:00 + bot 14:30). */
+function halfParts(c: SheetCell, h: number): Array<{ half: 'a' | 'b'; l: NonNullable<ReturnType<typeof label>> }> | null {
+  if (c.k !== 'sheet' && c.k !== 'bk') return null;
+  const halfOf = (x: { start?: string | null; min?: number | null }) => {
+    const ms = Date.parse(String(x.start || ''));
+    if (!(Number(x.min) > 0 && Number(x.min) <= 30) || !Number.isFinite(ms)) return null;
+    const d = new Date(ms + 5 * 3600e3);                    // Toshkent vaqti
+    if (d.getUTCHours() !== h) return null;
+    return d.getUTCMinutes() >= 30 ? 'b' : 'a';
+  };
+  const out: Array<{ half: 'a' | 'b'; l: NonNullable<ReturnType<typeof label>> }> = [];
+  const ha = halfOf(c), l = label(c);
+  if (ha && l) out.push({ half: ha, l });
+  if (c.fb) {
+    const hb = halfOf(c.fb), lf = label({ ...c.fb, k: 'bk' } as SheetCell);
+    if (hb && lf && hb !== ha) out.push({ half: hb, l: lf });
+  }
+  return out.length ? out : null;
+}
+
 /**
  * Jadval → rasm qismlari. Yozuvi yo'q kun — [] (bot matn yuboradi).
  * nowMs — bugungi o'tgan soatlar och rangda.
@@ -101,6 +127,8 @@ export function buildSheetParts(d: SheetData, o: {
       const c = d.cells[`${ins.id}|${String(h).padStart(2, '0')}`];
       const l = c ? label(c) : null;
       if (!l) continue;
+      const hp = halfParts(c, h);
+      if (hp) { for (const x of hp) blocks.push({ h0: h, h1: h + 1, ...x.l, id: `${x.l.id}#${h}${x.half}`, half: x.half }); continue; }
       const last = blocks[blocks.length - 1];
       if (last && last.id === l.id && last.h1 === h) { last.h1 = h + 1; last.paid = last.paid || l.paid; last.live = last.live || l.live; continue; }
       blocks.push({ h0: h, h1: h + 1, ...l });
@@ -240,7 +268,8 @@ export function sheetPartSvg(p: SheetPart): string {
   p.blocks.forEach((b, bi) => {
     const k = KIND[b.kind], r0 = p.hours.indexOf(b.h0);
     if (r0 < 0) return;
-    const x = HC + b.col * CW, y = top + r0 * ROW, h = (b.h1 - b.h0) * ROW, tall = b.h1 - b.h0 > 1;
+    const x = HC + b.col * CW, y = top + r0 * ROW + (b.half === 'b' ? ROW / 2 : 0);
+    const h = b.half ? ROW / 2 : (b.h1 - b.h0) * ROW, tall = !b.half && b.h1 - b.h0 > 1;
     const dim = p.past.includes(b.h1 - 1);
     o.push(`<g${dim ? ' opacity="0.72"' : ''}>`);
     const bg = b.kind === 'bron' || b.kind === 'app' ? tint(p.cols[b.col].color, 0.9) : k.bg;
@@ -251,7 +280,22 @@ export function sheetPartSvg(p: SheetPart): string {
       o.push('</g>');
     }
     o.push(`<rect x="${x}" y="${y}" width="8" height="${h}" fill="${k.bar}"/>`);
-    const tx = x + 20, room = CW - 30 - (b.paid || b.live ? 34 : 0);
+    const tx = x + 20, room = CW - 30 - (b.paid || b.live ? (b.half ? 24 : 34) : 0);
+    if (b.half) {
+      /* yarim katak: bitta qator — raqam va qisqa izoh */
+      const sub = b.sub.split(' · ').filter((x) => !/^\d+ daq$/.test(x)).join(' · ');   // yarim katakning o'zi 30 daqiqani ko'rsatadi
+      const t = `${String(b.h0).padStart(2, '0')}:${b.half === 'b' ? '30' : '00'}  ${b.main}${sub ? ` · ${sub}` : ''}`;
+      o.push(`<text x="${tx}" y="${y + h / 2 + 7}" font-size="19" font-weight="700" fill="${k.fg}">${xml(fit(t, room, 19, 0.5))}</text>`);
+      if (b.paid || b.live) {
+        const cx = x + CW - 16, cy = y + h / 2;
+        o.push(b.paid
+          ? `<circle cx="${cx}" cy="${cy}" r="10" fill="#16a34a"/><path d="M${cx - 5} ${cy} l3.5 3.5 l6.5 -7" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`
+          : `<circle cx="${cx}" cy="${cy}" r="10" fill="#2563eb"/><path d="M${cx - 3} ${cy - 5} l7 5 l-7 5 z" fill="#ffffff"/>`);
+      }
+      o.push(`<rect x="${x + 0.5}" y="${y + 0.5}" width="${CW - 1}" height="${h - 1}" fill="none" stroke="#7d869c" stroke-width="1.5"/>`);
+      o.push('</g>');
+      return;
+    }
     const big = b.kind === 'bron' || b.kind === 'app' ? 30 : b.kind === 'band' ? 28 : 22;
     /* uzun raqam/yozuv — shrift kichrayadi (24 gacha), keyin «…» */
     const ms = Math.max(24, Math.min(big, Math.floor(room / (Math.max(1, b.main.length) * 0.53))));

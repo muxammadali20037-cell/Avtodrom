@@ -150,30 +150,53 @@ function cellInfo(st: State, ins: string, h: number) {
   const sc: SheetCell | undefined = st.sheet.cells[key];
   const own = sc?.b ? st.byId.get(sc.b) : null;
   let foreign: any = null, best = 0, cheque = false;
+  /* qaysi yarmi band: a — 14:00–14:30, b — 14:30–15:00 (16.12: yarim soatlik bron
+     bor soatning ikkinchi yarmiga ham bron qilinadi) */
+  const mid = s + 1800e3;
+  let occA = false, occB = false;
   for (const b of st.day) {
     if (String(b.instructor_id) !== ins || (own && String(b.id) === String(own.id))) continue;
     if (sc?.b === String(b.id)) continue;
     if (st.refs.has(String(b.id)) && (st.refs.get(String(b.id)) || []).includes(key)) continue;
-    const ov = Math.min(e, Date.parse(b.end_at)) - Math.max(s, Date.parse(b.start_at));
+    const bs = Date.parse(b.start_at), be = Date.parse(b.end_at);
+    const ov = Math.min(e, be) - Math.max(s, bs);
     if (ov <= 0) continue;
+    if (bs < mid && be > s) occA = true;
+    if (bs < e && be > mid) occB = true;
     if (chequeOnly(st, b)) { cheque = true; continue; }
     if (ov > best) { best = ov; foreign = b; }
   }
+  const free: 'a' | 'b' | null = occA && !occB ? 'b' : !occA && occB ? 'a' : null;
   const bl = (st.blocks.get(ins) || []).filter((x) => Date.parse(x.start_at) < e && Date.parse(x.end_at) > s);
   const ownBlk = bl.find((x) => !x.off), offBlk = bl.find((x) => x.off);
   if (sc) {
     const lock = own && own.status !== 'cancelled' ? lockedReason(st, own) : null;
-    return { key, s, e, sc, own, foreign, lock,
+    return { key, s, e, sc, own, foreign, lock, free: null as 'a' | 'b' | null,
       out: { k: own && own.status !== 'cancelled' ? 'sheet' : 'note', t: sc.t, ...(sc.e ? { e: sc.e } : {}),
         ...(sc.by ? { by: sc.by } : {}), ...(sc.at ? { at: sc.at } : {}),
         ...(own ? { bk: bkOut(st, own) } : {}), ...(foreign ? { fb: bkOut(st, foreign) } : {}),
         ...(lock ? { lock } : {}), ...(!own && (ownBlk || offBlk) ? { warn: offBlk ? 'off' : 'own' } : {}) } };
   }
-  if (foreign) return { key, s, e, sc, own: null, foreign, lock: 'bk', out: { k: 'bk', bk: bkOut(st, foreign), lock: 'bk' } };
-  if (cheque) return { key, s, e, sc, own: null, foreign: null, lock: 'kassa', out: null };
-  if (ownBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'own', out: { k: 'own', lock: 'own' } };
-  if (offBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'off', out: { k: 'off', lock: 'off' } };
-  return { key, s, e, sc, own: null, foreign: null, lock: null, out: null };
+  /* instruktor yopgan / dam — butun soat; boshqa bron — faqat bir yarmini egallasa, ikkinchi yarmi bo'sh */
+  const half = ownBlk || offBlk ? null : free;
+  if (foreign) return { key, s, e, sc, own: null, foreign, lock: 'bk', free: half, out: { k: 'bk', bk: bkOut(st, foreign), lock: 'bk', ...(half ? { free: half } : {}) } };
+  if (cheque) return { key, s, e, sc, own: null, foreign: null, lock: 'kassa', free: half, out: null };
+  if (ownBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'own', free: null, out: { k: 'own', lock: 'own' } };
+  if (offBlk) return { key, s, e, sc, own: null, foreign: null, lock: 'off', free: null, out: { k: 'off', lock: 'off' } };
+  return { key, s, e, sc, own: null, foreign: null, lock: null, free: null, out: null };
+}
+
+/** Band soatning bo'sh yarmiga 30 daqiqalik raqamli yozuv: «901234567 30 MIN» (a) yoki «… 30 MIN 14:30» (b) */
+export function halfFits(free: 'a' | 'b' | null | undefined, t: string, h: number): boolean {
+  if (!free || !parsePhone(t) || !parseHalf(t)) return false;
+  return (free === 'b') === parseSecondHalf(t, h);
+}
+const hhmm = (h: number, m: number) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+/** Band yarim soat haqida tushunarli xabar */
+export function halfMsg(free: 'a' | 'b', h: number): string {
+  return free === 'b'
+    ? `${hhmm(h, 0)}–${hhmm(h, 30)} band, ${hhmm(h, 30)}–${hhmm(h + 1, 0)} bo‘sh — 30 daqiqalik bron yozing (masalan «901234567 30 MIN ${h}:30»).`
+    : `${hhmm(h, 30)}–${hhmm(h + 1, 0)} band, ${hhmm(h, 0)}–${hhmm(h, 30)} bo‘sh — 30 daqiqalik bron yozing (masalan «901234567 30 MIN»).`;
 }
 
 function view(st: State, me: StaffIdentity) {
@@ -216,13 +239,13 @@ function humanError(e: any): string {
 }
 
 /** Bir instruktorning bir kunlik ustuni (instruktor boti uchun) */
-export type DayCell = { h: number; key: string; start: number; end: number; sc: SheetCell | null; lock: string | null; out: any };
+export type DayCell = { h: number; key: string; start: number; end: number; sc: SheetCell | null; lock: string | null; free: 'a' | 'b' | null; out: any };
 export type InsDay = { ins: { id: string; name: string; phone: string | null; categories: string[] } | null; cells: DayCell[] };
 function dayOf(st: State, insId: string): InsDay {
   const ins = st.insMap.get(String(insId)) || null;
   const cells = SHEET_HOURS.map((h) => {
     const c = cellInfo(st, String(insId), h);
-    return { h, key: c.key, start: c.s, end: c.e, sc: c.sc || null, lock: c.lock as string | null, out: c.out as any };
+    return { h, key: c.key, start: c.s, end: c.e, sc: c.sc || null, lock: c.lock as string | null, free: c.free, out: c.out as any };
   });
   return { ins, cells };
 }
@@ -305,7 +328,10 @@ export async function applySheetChanges(o: ApplyOpts): Promise<ApplyResult> {
     if (info.e <= now) { errors.push({ key, error: 'Bu soat o‘tib ketgan' }); continue; }
     /* Yozuvli katakda — faqat uning broni to'langan/boshlangan bo'lsa qulf;
        yozuvsiz katakda — boshqa bron, instruktor yopgan yoki grafik bo'yicha dam */
-    if (info.lock) { errors.push({ key, error: LOCK_MSG[info.lock] || 'Bu katakni o‘zgartirib bo‘lmaydi' }); continue; }
+    if (info.lock && !(t && halfFits(info.free, t, p.h))) {
+      errors.push({ key, error: info.free && (info.lock === 'bk' || info.lock === 'kassa') ? halfMsg(info.free, p.h) : LOCK_MSG[info.lock] || 'Bu katakni o‘zgartirib bo‘lmaydi' });
+      continue;
+    }
     if (t) {
       const c: SheetCell = { ...(work[key] || { t }), t, by: o.actor.login, at: nowIso, ...(o.actor.bi ? { bi: o.actor.bi } : {}) };
       delete c.e;
@@ -343,7 +369,8 @@ export async function applySheetChanges(o: ApplyOpts): Promise<ApplyResult> {
         }
         continue;
       }
-      if (cellInfo(st, insId, h).lock) continue;      // to'langan / boshlangan bron — chegara
+      const ci = cellInfo(st, insId, h);
+      if (ci.lock && !halfFits(ci.free, c.t, h)) continue;      // to'langan / boshlangan bron — chegara
       const phone = parsePhone(c.t);
       if (!phone) continue;
       inputs.push({ h, key, phone, cat: parseCategory(c.t), half: parseHalf(c.t), off, auto: parseAuto(c.t), text: c.t });
@@ -746,6 +773,12 @@ export async function publicSheetData(date: string) {
       if (b) {
         x.name = b.name || null; x.phone = b.phone || null; x.code = b.code || null; x.status = b.status || null;
         x.min = b.min || null; x.paid = !!b.paid; x.src = b.src || null; x.start = b.start; x.end = b.end; x.cat = b.cat || null;
+      }
+      /* shu soatning ikkinchi yarmidagi boshqa bron (Mini App / qo'lda) — rasmda yarim katak */
+      const f = o.fb || null;
+      if (f && f.min && f.min < 60 && !chequeOnly(st, { id: f.id, source: f.src })) {
+        x.fb = { name: f.name || null, phone: f.phone || null, code: f.code || null, status: f.status || null, min: f.min, paid: !!f.paid, src: f.src || null, start: f.start, end: f.end, cat: f.cat || null };
+        bronIds.add(String(f.id)); used.add(i.id);
       }
       cells[c.key] = x;
       /* ko'p soatlik bron bitta sanaladi */

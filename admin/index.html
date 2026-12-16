@@ -5608,7 +5608,8 @@ const xbStarted = r => xbEndMs(r) - 3600e3 <= Date.now();
 function xbCanEdit(r, c){
   if (!XB.d?.can_edit || xbPast(r)) return false;
   const s = xbSrv(xbKey(r, c));
-  return !(s && s.lock);
+  /* soatning bir yarmi band bo'lsa — ikkinchi yarmiga 30 daqiqalik bron yoziladi (server tekshiradi) */
+  return !(s && s.lock && !s.free);
 }
 
 function vXbron(){
@@ -5679,14 +5680,19 @@ function xbCellParts(r, c){
     if (s.e) cls.push('err');
     if (s.lock) cls.push('lk');
     const b = s.bk;
-    const sub = live ? [xbIsAuto(s.t) ? '🚗' : '', b?.code || 'bron', b?.cat ? `${b.cat} toifa` : '', xbDurTxt(b?.min), b?.paid ? '✓' : ''].filter(Boolean).join(' · ')
+    const f = live && s.fb && s.fb.min && s.fb.min < 60 ? s.fb : null;
+    const sub = live ? [xbIsAuto(s.t) ? '🚗' : '', b?.code || 'bron', b?.cat ? `${b.cat} toifa` : '', xbDurTxt(b?.min), b?.paid ? '✓' : '',
+        f ? `+ ${hm(f.start)} ${f.phone ? xbDigits(f.phone) : f.name || ''} (${XB_TAG[f.src] || 'bron'})` : ''].filter(Boolean).join(' · ')
       : b && b.status === 'cancelled' ? 'bekor qilingan' : '';
     inner = `<span class="xt">${esc(s.t)}</span>${sub ? `<span class="xs">${esc(sub)}</span>` : ''}`;
   } else if (s && s.k === 'bk') {
-    cls.push('ob', 'lk');
+    cls.push('ob');
+    if (!s.free) cls.push('lk');
     bg = xbTint(col, 0.9);
     const b = s.bk;
-    const sub = [XB_TAG[b.src] || 'Bron', b.cat ? `${b.cat} toifa` : '', xbDurTxt(b.min), b.paid ? '✓' : ''].filter(Boolean).join(' · ');
+    const hh = String(XB.d.hours[r]).padStart(2, '0');
+    const sub = [XB_TAG[b.src] || 'Bron', b.cat ? `${b.cat} toifa` : '', xbDurTxt(b.min), b.paid ? '✓' : '',
+      s.free ? `${s.free === 'b' ? hh + ':30' : hh + ':00'} bo‘sh` : ''].filter(Boolean).join(' · ');
     inner = `<span class="xt">${esc(b.phone ? xbDigits(b.phone) : b.name)}</span><span class="xs">${esc(sub)}</span>`;
   } else if (s && s.k === 'own') { cls.push('ow', 'lk'); inner = '<span class="xt">yopiq</span>'; }
   else if (s && s.k === 'off') { cls.push('of', 'lk'); inner = '<span class="xt">dam</span>'; }

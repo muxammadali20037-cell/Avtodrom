@@ -454,3 +454,24 @@ describe('Kassa cheki grafikka tushmaydi (14.12)', () => {
     expect(h.db.bookings.find((b: any) => b.id === 'w-kassa').status).toBe('confirmed');
   });
 });
+
+describe('Grafik rasmi: yarim soatlik bronlar katakning o‘z yarmida (16.12)', () => {
+  it('14:00 Mini App + 14:30 Excel bron — bitta katakda ikkita yarim blok', async () => {
+    const { buildSheetParts } = await import('../backend/src/sheet-image.js');
+    const D = '2026-12-16';
+    const iso = (hm: string) => new Date(`${D}T${hm}:00+05:00`).toISOString();
+    const parts = buildSheetParts({
+      date: D, hours: [13, 14, 15], updated_at: null,
+      instructors: [{ id: 'ip-1', name: 'Aziz', phone: null, categories: ['B'], group: 'B', active: true }],
+      cells: {
+        'ip-1|14': { k: 'sheet', t: '977704412 30 MIN 14:30', phone: '+998977704412', min: 30, start: iso('14:30'), end: iso('15:00'), cat: 'B',
+          fb: { phone: '+998773250609', min: 30, start: iso('14:00'), end: iso('14:30'), src: 'app', cat: 'C', paid: false } },
+        'ip-1|15': { k: 'bk', phone: '+998901112233', min: 30, start: iso('15:30'), end: iso('16:00'), src: 'app', cat: 'B' },
+      },
+    } as any, { title: 't', line: 'l', at: 'a', nowMs: Date.parse(iso('08:00')) });
+    const bl = parts[0].blocks.map((b: any) => [b.h0, b.half, b.main]);
+    expect(bl).toEqual(expect.arrayContaining([[14, 'b', '97 770 44 12'], [14, 'a', '77 325 06 09'], [15, 'b', '90 111 22 33']]));
+    const { renderSheetSvg } = await import('../backend/src/sheet-image.js') as any;
+    if (renderSheetSvg) expect(String(renderSheetSvg(parts[0]))).toContain('77 325 06 09');
+  });
+});
