@@ -2,7 +2,7 @@ import { telegramApi } from './telegram.js';
 import { supabaseRest } from './supabase.js';
 import { findUserByTelegram, instructorProfileForUser } from './identity.js';
 import { tashkentYmdOf, addDaysYmd } from './instructor-schedule.js';
-import { cellKey, parsePhone, parseHalf, parseAuto, nameFrom, prettyPhone, SHEET_FIRST_HOUR, SHEET_LAST_HOUR } from './booking-sheet.js';
+import { cellKey, parsePhone, parseHalf, parseAuto, nameFrom, prettyPhone, SHEET_FIRST_HOUR, SHEET_LAST_HOUR, sheetSpan, spanCellText, extraKey } from './booking-sheet.js';
 import { applySheetChanges, instructorDay, SHEET_LOCK_MSG } from './booking-sheet-routes.js';
 /** Bir yarmi band soat haqida bot matni: qaysi yarmi bo'sh va qanday yozish */
 const halfMsgBot = (free: 'a' | 'b', h: number) => {
@@ -33,9 +33,9 @@ import { parseMenu, MENU_KEYBOARD, latinWords } from './instructor-bot-menu.js';
  */
 
 export type BotCmd =
-  | { kind: 'book'; date: string; h0: number; h1: number; phone: string; cat: 'A' | 'B' | 'C' | null; half: boolean; off?: 30; auto?: true; name: string | null }
+  | { kind: 'book'; date: string; h0: number; h1: number; phone: string; cat: 'A' | 'B' | 'C' | null; half: boolean; min?: number; off?: 30; auto?: true; name: string | null }
   /* pick — na vaqt, na raqam yozilgan: bot yaqin bronlarni tugma qilib chiqaradi */
-  | { kind: 'cancel'; date: string; h0: number | null; phone: string | null; anyDay?: boolean; pick?: boolean }
+  | { kind: 'cancel'; date: string; h0: number | null; phone: string | null; anyDay?: boolean; pick?: boolean; off?: 30 }
   | { kind: 'list'; date: string }
   | { kind: 'help'; error?: string };
 
@@ -198,13 +198,19 @@ export function parseBotText(raw: string, today: string): BotCmd {
   const dateGiven = s !== s0;
 
   /* --- davomiylik --- */
-  let dur: number | null = null, half = false, badDur = false;
-  /* «1,5 soat», «bir yarim soat», «2 soat yarim», «1 soat 30 min» — Excel bronda faqat 30 daqiqa yoki butun soat */
-  const FRAC = /(^|\s)(?:[1-5]\s*(?:[.,]5|yarim)\s*(?:soat|soatlik|soatga|chas|час|часа)|[1-5]\s*(?:soat|soatlik|chas|час|часа)\s+(?:yarim|30\s*(?:min|daq)\S*))(?=[\s,.]|$)/u;
-  if (FRAC.test(s)) { badDur = true; cut(FRAC); }
+  /* dur — daqiqada (17.12: istalgan vaqtga, istalgancha — 30 daqiqa qadam bilan) */
+  let dur: number | null = null, half = false;
+  /* «1,5 soat», «1 yarim soat», «2 soat yarim», «1 soat 30 min» — 90 / 150 daqiqa */
+  const FRAC = /(^|\s)(?:([1-5])\s*(?:[.,]5|yarim)\s*(?:soat|soatlik|soatga|chas|час|часа)|([1-5])\s*(?:soat|soatlik|soatga|chas|час|часа)\s+(?:yarim|30\s*(?:min|daq)\S*))(?=[\s,.]|$)/u;
+  const fr = FRAC.exec(s);
+  if (fr) { dur = Number(fr[2] || fr[3]) * 60 + 30; s = s.replace(fr[0], ' '); }
+  /* «90 min», «120 daqiqa» */
+  const MINS = /(^|\s)(60|90|120|150|180|210|240|270|300)\s*-?\s*(?:m|min|mins|minut|minutlik|minutga|мин|минут|daq|daqiqa|daqiqalik|daqiqaga|дақ|дақиқа|дак)\.?(?=[\s,.)]|$)/u;
+  const mn = dur === null ? MINS.exec(s) : null;
+  if (mn) { dur = Number(mn[2]); s = s.replace(mn[0], ' '); }
   const DUR = /(^|\s)([1-5])\s*(?:soat|soatlik|soatga|soatli|соат|chas|часа|час|ч|h)(?=[\s,.]|$)/u;
-  const dd = DUR.exec(s);
-  if (dd && !/(^|\s)в\s*$/u.test(s.slice(0, dd.index + dd[1].length))) { dur = Number(dd[2]); s = s.replace(dd[0], ' '); }
+  const dd = dur === null ? DUR.exec(s) : null;
+  if (dd && !/(^|\s)в\s*$/u.test(s.slice(0, dd.index + dd[1].length))) { dur = Number(dd[2]) * 60; s = s.replace(dd[0], ' '); }
 
   /* --- vaqt: «15-17», «15:00-17:00», «14:00-14:30», «с 15 до 17», «14:00», «14:30», «soat 14», «14 da», «2 yarimda» --- */
   let h0: number | null = null, h1: number | null = null, m0 = 0, m1 = 0, badMinute = false;
@@ -291,7 +297,7 @@ export function parseBotText(raw: string, today: string): BotCmd {
     /* Na vaqt, na raqam — bot yaqin bronlarni tugma qilib chiqaradi */
     if (h0 === null && !phone) return { kind: 'cancel', date, h0: null, phone: null, pick: true, ...(!dateGiven ? { anyDay: true } : {}) };
     /* «bekor 932728766» (kunsiz) — bot yaqin kunlardan o'sha raqamni o'zi topadi */
-    return { kind: 'cancel', date, h0, phone, ...(h0 === null && !dateGiven ? { anyDay: true } : {}) };
+    return { kind: 'cancel', date, h0, phone, ...(h0 !== null && m0 === 30 ? { off: 30 as const } : {}), ...(h0 === null && !dateGiven ? { anyDay: true } : {}) };
   }
   if (!phone) {
     /* «bugun», «ertaga», «12.10», «jadval» — o'sha kunning ro'yxati (rasm bilan) */
@@ -301,31 +307,27 @@ export function parseBotText(raw: string, today: string): BotCmd {
   }
   if (h0 === null) return { kind: 'help', error: 'Vaqtni yozing, masalan: 901234567 14:00' };
   if (badMinute) return { kind: 'help', error: 'Bron soat boshidan (14:00) yoki yarimidan (14:30) boshlanadi.' };
-  if (badDur) return { kind: 'help', error: 'Excel bronda 30 daqiqa yoki butun soat (1–5 soat) bo‘ladi. Masalan: «14:00 30 min», «14:00 2 soat».' };
 
-  /* --- boshlanish va tugash --- */
-  let off = 0;
+  /* --- boshlanish va tugash (17.12: soat boshidan yoki yarimidan, 30 daqiqa qadam bilan istalgancha) --- */
+  const off = m0 === 30 ? 30 : 0;
+  let len: number;
   if (h1 !== null) {
-    const len = (h1 * 60 + m1) - (h0 * 60 + m0);
-    if (len === 30) { half = true; off = m0; h1 = h0 + 1; }
-    else if (m0 === 30) return { kind: 'help', error: `Soat yarimidan faqat 30 daqiqalik bron bo‘ladi: ${h0}:30–${h0 + 1}:00. 1 soat kerak bo‘lsa — ${h0}:00 yoki ${h0 + 1}:00 deb yozing.` };
-    else if (len <= 0 || len % 60) return { kind: 'help', error: len > 0 ? 'Excel bronda 30 daqiqa yoki butun soat (1–5 soat) bo‘ladi.' : `Vaqt ${SHEET_FIRST_HOUR}:00 dan ${SHEET_LAST_HOUR + 1}:00 gacha bo‘lishi kerak.` };
-    else if (half) return { kind: 'help', error: `«Yarim soat» va ${len / 60} soatlik oraliq birga yozilgan — qaysi biri? Masalan: «${h0}:00 30 min» yoki «${h0}:00-${h1}:00».` };
-  } else if (m0 === 30) {
-    if (dur) return { kind: 'help', error: `Soat yarimidan faqat 30 daqiqalik bron bo‘ladi: ${h0}:30–${h0 + 1}:00. ${dur} soat kerak bo‘lsa — ${h0}:00 yoki ${h0 + 1}:00 deb yozing.` };
-    half = true; off = 30; h1 = h0 + 1;
-  } else if (half) {
-    if (dur && dur > 1) return { kind: 'help', error: `«Yarim soat» va «${dur} soat» birga yozilgan — qaysi biri? Masalan: «${h0}:00 30 min» yoki «${h0}:00 ${dur} soat».` };
-    h1 = h0 + 1;
-  } else h1 = h0 + (dur || 1);
-
-  if (h0 < SHEET_FIRST_HOUR || h0 > SHEET_LAST_HOUR || h1 <= h0 || h1 > SHEET_LAST_HOUR + 1) {
+    len = (h1 * 60 + m1) - (h0 * 60 + m0);
+    if (len <= 0) return { kind: 'help', error: `Vaqt ${SHEET_FIRST_HOUR}:00 dan ${SHEET_LAST_HOUR + 1}:00 gacha bo‘lishi kerak.` };
+    if (len % 30) return { kind: 'help', error: 'Bron 30 daqiqa qadam bilan bo‘ladi: 30 daqiqa, 1 soat, 1,5 soat…' };
+    if (half && len !== 30) return { kind: 'help', error: `«Yarim soat» va ${len / 60} soatlik oraliq birga yozilgan — qaysi biri? Masalan: «${h0}:00 30 min» yoki «${h0}:00-${h1}:00».` };
+  } else if (half && dur && dur !== 30) {
+    return { kind: 'help', error: `«Yarim soat» va «${String(dur / 60).replace('.', ',')} soat» birga yozilgan — qaysi biri? Masalan: «${h0}:00 30 min» yoki «${h0}:00 ${String(dur / 60).replace('.', ',')} soat».` };
+  } else len = dur ?? (half || off ? 30 : 60);       // «14:30» yolg'iz — 14:30–15:00 (avvalgidek)
+  const endMin = h0 * 60 + off + len;
+  h1 = Math.ceil(endMin / 60);
+  if (h0 < SHEET_FIRST_HOUR || h0 > SHEET_LAST_HOUR || endMin > (SHEET_LAST_HOUR + 1) * 60) {
     return { kind: 'help', error: `Vaqt ${SHEET_FIRST_HOUR}:00 dan ${SHEET_LAST_HOUR + 1}:00 gacha bo‘lishi kerak.` };
   }
-  if (h1 - h0 > MAX_HOURS) return { kind: 'help', error: `Bir martada ko‘pi bilan ${MAX_HOURS} soat.` };
+  if (len > MAX_HOURS * 60) return { kind: 'help', error: `Bir martada ko‘pi bilan ${MAX_HOURS} soat.` };
   if (date < today) return { kind: 'help', error: 'O‘tgan kunga bron qilib bo‘lmaydi.' };
   if (date > addDaysYmd(today, MAX_DAYS)) return { kind: 'help', error: `Ko‘pi bilan ${MAX_DAYS} kun oldinga.` };
-  return { kind: 'book', date, h0, h1, phone, cat, half: half && h1 - h0 === 1, ...(off ? { off: 30 as const } : {}), ...(auto ? { auto: true as const } : {}), name };
+  return { kind: 'book', date, h0, h1, phone, cat, half: len === 30, min: len, ...(off ? { off: 30 as const } : {}), ...(auto ? { auto: true as const } : {}), name };
 }
 
 /* ---------------- javob matnlari ---------------- */
@@ -355,6 +357,7 @@ export const BOT_HELP = [
   '<code>juma 10:00 932728766</code>, <code>12.10 10:00 …</code> — hafta kuni yoki sana',
   '<code>ertaga 14:00 30 min …</code>, <code>… yarim soat</code> yoki <code>14:00-14:30</code> — yarim soat',
   '<code>ertaga 14:30 932728766</code> — 14:30–15:00, yarim soat',
+  '<code>bugun 17:30 1 soat 932728766</code> — 17:30–18:30; <code>15:00 1,5 soat …</code> — 15:00–16:30 (istalgan vaqt, 30 daqiqa qadam)',
   '<code>… /C</code> — C toifa, ism ham yozsa bo‘ladi',
   '<code>ertaga 14:00 932728766 avtomat</code> — avtomat mashinada (bitta; band bo‘lsa bot aytadi)',
   '',
@@ -457,15 +460,26 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
     return true;
   }
   if (cmd.kind === 'cancel') {
-    await cancelBotBooking({ token, chatId, insId, today, send }, cmd.date, cmd.h0, cmd.phone, !!cmd.anyDay, day);
+    await cancelBotBooking({ token, chatId, insId, today, send }, cmd.date, cmd.h0, cmd.phone, !!cmd.anyDay, day, undefined, cmd.off);
     return true;
   }
 
   /* --- bron --- */
-  const off = cmd.off === 30 ? 30 : 0;               // «14:30» — soat yarimidan, 30 daqiqa
+  const off = cmd.off === 30 ? 30 : 0;               // «14:30» — soat yarimidan
+  const minutes = cmd.min || (cmd.half ? 30 : (cmd.h1 - cmd.h0) * 60);
+  const span = sheetSpan(cmd.h0, off, minutes);
   const hours: number[] = [];
-  for (let h = cmd.h0; h < cmd.h1; h++) hours.push(h);
+  for (let h = cmd.h0; h < span.h1; h++) hours.push(h);
+  /* har katakda bronning qaysi yarmi: b — 14:30 dan (birinchi katak), a — …:30 gacha (oxirgi katak) */
+  const needHalf = (h: number): 'a' | 'b' | null => (h === cmd.h0 && off === 30 ? 'b' : h === span.h1 - 1 && span.endHalf ? 'a' : null);
   const now = Date.now();
+  /* asosiy katakda soatning boshqa yarmidagi bron bo'lsa — shu soatga ikkinchi yozuv (…+) */
+  const useX = new Set<number>();
+  const mainHalf = (c: typeof day.cells[number]): 'a' | 'b' | null => {
+    const b = c.out?.bk; if (!b?.start || !b?.end || !c.sc?.b) return null;
+    const s0 = Math.max(Date.parse(b.start), c.start), e0 = Math.min(Date.parse(b.end), c.end);
+    return s0 === c.start && e0 === c.start + 1800e3 ? 'a' : s0 === c.start + 1800e3 && e0 === c.end ? 'b' : null;
+  };
   for (const h of hours) {
     const c = day.cells.find((x) => x.h === h)!;
     if (c.end <= now) { await send(token, chatId, `⚠️ ${hText(h)} o‘tib ketgan.`); return true; }
@@ -473,6 +487,8 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
       await send(token, chatId, `⚠️ ${hmText(h, off)} boshlanib ketgan — bu bronni kassa chek bilan rasmiylashtiradi.`);
       return true;
     }
+    const need = needHalf(h), mh = c.sc ? mainHalf(c) : null;
+    if (c.sc && need && mh && mh !== need && !c.xsc) { useX.add(h); continue; }   // 11:00–11:30 bron + 11:30 dan yangi bron
     if (c.sc) {
       const same = parsePhone(c.sc.t) === cmd.phone;
       await send(token, chatId, same
@@ -481,7 +497,7 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
       return true;
     }
     /* 16.12: soatning bir yarmi band (masalan 14:00–14:30 Mini App) — ikkinchi yarmiga 30 daqiqalik bron bo'ladi */
-    const halfOk = !!c.free && hours.length === 1 && (cmd.half || off > 0) && (c.free === 'b') === (off === 30);
+    const halfOk = !!c.free && c.free === needHalf(h);
     if (c.lock && !halfOk) {
       await send(token, chatId, `⚠️ ${hText(h)}: ${htmlEsc(c.free && (c.lock === 'bk' || c.lock === 'kassa') ? halfMsgBot(c.free, h)
         : c.lock === 'bk' ? 'bu soatda boshqa bron bor (Mini App yoki admin).' : SHEET_LOCK_MSG[c.lock] || 'band')}`);
@@ -489,10 +505,11 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
     }
   }
   const digits = cmd.phone.slice(-9);
-  const cellText = `${digits}${cmd.cat ? '/' + cmd.cat : ''}${cmd.half || off ? ' 30 MIN' : ''}${off ? ` ${cmd.h0}:30` : ''}${cmd.auto ? ' AVTOMAT' : ''}${cmd.name ? ' ' + cmd.name : ''}`;
+  const base = `${digits}${cmd.cat ? '/' + cmd.cat : ''}`;
+  const tail = `${cmd.auto ? ' AVTOMAT' : ''}${cmd.name ? ' ' + cmd.name : ''}`;
   const res = await applySheetChanges({
     date: cmd.date, actor, adminUser, audit, strict: true, notePrefix: 'Instruktor boti',
-    changes: hours.map((h) => ({ key: cellKey(insId, h), t: cellText, prev: '' })),
+    changes: hours.map((h) => ({ key: useX.has(h) ? extraKey(insId, h) : cellKey(insId, h), t: spanCellText(base, h, cmd.h0, off, minutes, tail), prev: '' })),
   });
   const b = res.created[0];
   if (!b) {
@@ -522,20 +539,34 @@ type DayView = Awaited<ReturnType<typeof instructorDay>>;
  * Bot orqali yozilgan bronni bekor qiladi: vaqt (h0) yoki raqam bo'yicha.
  * anyDay — kun aytilmagan: bugundan 14 kun ichida shu raqam yozilgan birinchi kun.
  */
-async function cancelBotBooking(ctx: CancelCtx, date: string, h0: number | null, phone: string | null, anyDay: boolean, dayIn?: DayView, onlyBooking?: string): Promise<void> {
+/** Kunning Excel yozuvlari: har soatda asosiy katak va ikkinchi yozuv (…+, 17.12) */
+type Ent = { h: number; key: string; sc: SheetCellLite; lock: string | null; bk: any; start: number; end: number };
+const entriesOf = (dv: DayView): Ent[] => dv.cells.flatMap((c) => [
+  ...(c.sc ? [{ h: c.h, key: c.key, sc: c.sc, lock: c.lock, bk: c.out?.bk || null, start: c.start, end: c.end }] : []),
+  ...(c.xsc ? [{ h: c.h, key: c.xkey, sc: c.xsc, lock: c.xlock, bk: c.xbk || null, start: c.start, end: c.end }] : []),
+]);
+
+async function cancelBotBooking(ctx: CancelCtx, date: string, h0: number | null, phone: string | null, anyDay: boolean, dayIn?: DayView, onlyBooking?: string, off?: 30): Promise<void> {
   const { token, chatId, insId, today, send } = ctx;
   let day = dayIn || await instructorDay(date, insId);
   if (anyDay && phone) {
     for (let i = 0; i <= 14; i++) {
       const d = addDaysYmd(today, i);
       const dv = d === date ? day : await instructorDay(d, insId);
-      if (dv.cells.some((c) => c.sc && c.sc.bi === insId && parsePhone(c.sc.t) === phone)) { date = d; day = dv; break; }
+      if (entriesOf(dv).some((c) => c.sc.bi === insId && parsePhone(c.sc.t) === phone)) { date = d; day = dv; break; }
     }
   }
   const actor = { login: `Bot · ${day.ins?.name || 'instruktor'}`, role: 'instructor', bi: insId };
   const keys = new Set<string>();
   let reason = '';
-  const targets = day.cells.filter((c) => c.sc && (h0 !== null ? c.h === h0 : parsePhone(c.sc.t) === phone));
+  const ents = entriesOf(day);
+  let targets = ents.filter((c) => (h0 !== null ? c.h === h0 : parsePhone(c.sc.t) === phone));
+  /* bir soatda ikkita bron (11:00–11:30 va 11:30 dan): «bekor 11:30» — yarimdan boshlangani, «bekor 11» — soat boshidagisi */
+  if (h0 !== null && targets.length > 1) {
+    const at30 = (c: Ent) => Date.parse(c.bk?.start || '') === c.start + 1800e3;
+    const pick = targets.filter((c) => (off === 30 ? at30(c) : !at30(c)));
+    if (pick.length) targets = pick;
+  }
   /* Vaqt ham, raqam ham yozilgan — o'sha soatda AYNAN shu mijoz bo'lishi kerak */
   if (h0 !== null && phone && targets.length && !targets.some((c) => parsePhone(c.sc!.t) === phone)) {
     const other = parsePhone(targets[0].sc!.t);
@@ -543,9 +574,13 @@ async function cancelBotBooking(ctx: CancelCtx, date: string, h0: number | null,
     return;
   }
   /* Tugmadan: aynan o'sha bron (keyin shu soatga boshqa bron yozilgan bo'lsa — unga tegilmaydi) */
-  if (onlyBooking && !targets.some((c) => c.sc!.b === onlyBooking)) {
-    await send(token, chatId, '⚠️ Bu bron allaqachon bekor qilingan yoki o‘zgargan. Yangi ro‘yxat uchun «bekor» deb yozing.');
-    return;
+  if (onlyBooking) {
+    /* tugma aynan bitta bronga: shu soatdagi ikkinchi bronga tegilmaydi */
+    targets = ents.filter((c) => c.sc.b === onlyBooking);
+    if (!targets.length) {
+      await send(token, chatId, '⚠️ Bu bron allaqachon bekor qilingan yoki o‘zgargan. Yangi ro‘yxat uchun «bekor» deb yozing.');
+      return;
+    }
   }
   if (!targets.length) {
     await send(token, chatId, `⚠️ ${dayText(date, today)} ${h0 !== null ? hText(h0) : 'bu raqam'} uchun bot orqali yozilgan bron topilmadi.\n\nBronlaringizni ko‘rish: «${dayText(date, today).toLowerCase()}» deb yozing yoki faqat «bekor» deb yozing — tugmalar chiqadi.`);
@@ -556,10 +591,10 @@ async function cancelBotBooking(ctx: CancelCtx, date: string, h0: number | null,
     if (c.lock) { reason = SHEET_LOCK_MSG[c.lock] || 'Bu bronni bekor qilib bo‘lmaydi.'; continue; }
     keys.add(c.key);
     /* Bir necha soatlik bron — hamma kataklari */
-    if (c.sc!.b) for (const x of day.cells) if (x.sc?.b === c.sc!.b) keys.add(x.key);
+    if (c.sc!.b) for (const x of ents) if (x.sc.b === c.sc!.b) keys.add(x.key);
   }
   if (!keys.size) { await send(token, chatId, `⚠️ ${htmlEsc(reason)}`); return; }
-  const byKey = new Map(day.cells.map((c) => [c.key, c]));
+  const byKey = new Map(ents.map((c) => [c.key, c]));
   const res = await applySheetChanges({
     date, actor, adminUser, audit, notePrefix: 'Instruktor boti',
     changes: [...keys].map((k) => ({ key: k, t: '', prev: byKey.get(k)?.sc?.t || '' })),
@@ -579,15 +614,16 @@ async function sendCancelPicker(token: string, chatId: number, insId: string, on
   for (const [i, d] of days.entries()) {
     const dv = views[i];
     const seen = new Set<string>();
-    for (const c of dv.cells.slice().sort((a, b) => a.h - b.h)) {
-      if (!c.sc || c.sc.bi !== insId || c.lock || !parsePhone(c.sc.t) || c.end <= now) continue;
+    const ents = entriesOf(dv);
+    for (const c of ents.slice().sort((a, b) => (Date.parse(a.bk?.start || '') || a.start) - (Date.parse(b.bk?.start || '') || b.start))) {
+      if (c.sc.bi !== insId || c.lock || !parsePhone(c.sc.t) || c.end <= now) continue;
       /* faqat amaldagi, hali boshlanmagan bron */
-      const bk = c.out?.bk;
+      const bk = c.bk;
       if (!bk || !['pending', 'confirmed'].includes(String(bk.status)) || Date.parse(bk.start) <= now) continue;
       const id = c.sc.b || c.key;
       if (seen.has(id)) continue;
       seen.add(id);
-      const last = c.sc.b ? Math.max(...dv.cells.filter((x) => x.sc?.b === c.sc!.b).map((x) => x.h)) : c.h;
+      const last = c.sc.b ? Math.max(...ents.filter((x) => x.sc.b === c.sc.b).map((x) => x.h)) : c.h;
       rows.push({ text: `${dayText(d, today)} ${cellSpan(c, last)} · ${prettyPhone(parsePhone(c.sc.t)!)}`, data: `bc|${d}|${c.h}${c.sc.b ? '|' + c.sc.b : ''}`.slice(0, 64) });
       if (rows.length >= 12) break;
     }

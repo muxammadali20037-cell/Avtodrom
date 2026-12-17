@@ -36,12 +36,19 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const sheetKeyOf = (day: string) => `${SHEET_PREFIX}${day}`;
 export const cellKey = (ins: string, h: number) => `${ins}|${pad(h)}`;
 
-/** '<instructor_id>|<HH>' → { ins, h }. Noto'g'ri kalit — null. */
-export function parseKey(key: unknown): { ins: string; h: number } | null {
-  const m = /^([^|\s]{1,64})\|(\d{2})$/.exec(String(key ?? ''));
+/**
+ * Bir soatda ikkinchi yozuv (17.12): '<ins>|<HH>+'. Asosiy katakda soatning bir
+ * yarmidagi bron turganda, ikkinchi yarmidagi boshqa bron shu kalitda saqlanadi
+ * (masalan 10:00–11:30 bron + 11:30–12:30 bron — 11-soatda ikkalasi).
+ */
+export const extraKey = (ins: string, h: number) => `${cellKey(ins, h)}+`;
+
+/** '<instructor_id>|<HH>' (yoki '…|<HH>+' — ikkinchi yozuv) → { ins, h, x }. Noto'g'ri kalit — null. */
+export function parseKey(key: unknown): { ins: string; h: number; x?: true } | null {
+  const m = /^([^|\s]{1,64})\|(\d{2})(\+?)$/.exec(String(key ?? ''));
   if (!m) return null;
   const h = Number(m[2]);
-  return SHEET_HOURS.includes(h) ? { ins: m[1], h } : null;
+  return SHEET_HOURS.includes(h) ? { ins: m[1], h, ...(m[3] ? { x: true as const } : {}) } : null;
 }
 
 /** Toshkent vaqti bilan shu kun, shu soatning boshlanishi (ms). */
@@ -161,25 +168,43 @@ export type RunInput = { h: number; key: string; phone: string; cat: 'A' | 'B' |
 export type Run = { keys: string[]; h0: number; n: number; phone: string; cat: 'A' | 'B' | 'C' | null; minutes: number; off: number; auto: boolean; text: string };
 
 /**
- * Bir instruktor ustunidagi raqamli kataklar → bronlar. Ketma-ket soatlarda
- * bir xil raqam (va bir xil toifa) — bitta bron. Yarim soat («30 MIN») faqat
- * bitta katakli bronda hisobga olinadi.
+ * Bir instruktor ustunidagi raqamli kataklar → bronlar. Ketma-ket kataklarda
+ * bir xil raqam (va bir xil toifa) — bitta bron, agar oraliq uzilmasa (17.12):
+ *  · «… 30 MIN 17:30» — katak 17:30 dan boshlanadi (soat yarimidan);
+ *  · «… 30 MIN» — katak soatning birinchi yarmi (…:00–…:30);
+ *  · oddiy — butun soat.
+ * Misollar: 17:30 «30 MIN 17:30» + 18 «30 MIN» → 17:30–18:30 (1 soat);
+ * 17 oddiy + 18 «30 MIN» → 17:00–18:30 (1,5 soat). Oraliq uzilsa — alohida bronlar.
  */
 export function buildRuns(cells: RunInput[]): Run[] {
-  const list = [...cells].sort((a, b) => a.h - b.h);
-  const runs: Run[] = [];
+  const st = (c: RunInput) => c.h * 60 + (c.off === 30 ? 30 : 0);
+  const list = [...cells].sort((a, b) => st(a) - st(b));
+  const runs: Array<Run & { end: number }> = [];
   for (const c of list) {
+    const off = c.off === 30 ? 30 : 0;
+    const s = c.h * 60 + off, e = c.h * 60 + (c.half && !off ? 30 : 60);
     const last = runs[runs.length - 1];
-    /* soat yarimidan boshlanadigan katak — doim alohida 30 daqiqalik bron */
     /* avtomat va mexanika — alohida bron (yonma-yon soatlarda o'sha mijoz bo'lsa ham) */
-    if (last && !last.off && !c.off && last.h0 + last.n === c.h && last.phone === c.phone && last.cat === c.cat && last.auto === !!c.auto) {
-      last.keys.push(c.key); last.n++; last.minutes = last.n * 60;
+    if (last && last.end === s && last.phone === c.phone && last.cat === c.cat && last.auto === !!c.auto) {
+      last.keys.push(c.key); last.n++; last.end = e; last.minutes = e - (last.h0 * 60 + last.off);
       continue;
     }
-    const off = c.off === 30 ? 30 : 0;
-    runs.push({ keys: [c.key], h0: c.h, n: 1, phone: c.phone, cat: c.cat, minutes: c.half || off ? 30 : 60, off, auto: !!c.auto, text: c.text });
+    runs.push({ keys: [c.key], h0: c.h, n: 1, phone: c.phone, cat: c.cat, minutes: e - s, off, auto: !!c.auto, text: c.text, end: e });
   }
-  return runs;
+  return runs.map(({ end: _end, ...r }) => r);
+}
+
+/** Bron (boshlanish soati, 0/30 daqiqa, davomiyligi) qaysi kataklarni egallaydi */
+export function sheetSpan(h0: number, off: number, minutes: number): { h1: number; n: number; endHalf: boolean } {
+  const e = h0 * 60 + (off === 30 ? 30 : 0) + minutes;
+  const h1 = Math.ceil(e / 60);
+  return { h1, n: h1 - h0, endHalf: e % 60 === 30 };
+}
+/** Shu bronning h-soat katagi matni: birinchi katak yarimidan bo'lsa «30 MIN HH:30», oxirgisi yarimda tugasa «30 MIN» */
+export function spanCellText(base: string, h: number, h0: number, off: number, minutes: number, tail = ''): string {
+  const { h1, endHalf } = sheetSpan(h0, off, minutes);
+  const mark = h === h0 && off === 30 ? ` 30 MIN ${h}:30` : h === h1 - 1 && endHalf ? ' 30 MIN' : '';
+  return `${base}${mark}${tail}`;
 }
 
 /* ---------------- saqlash ---------------- */

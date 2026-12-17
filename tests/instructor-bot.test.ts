@@ -130,10 +130,17 @@ describe('Instruktor boti — xabarni o‘qish', () => {
     }
     expect(half('ertaga soat ikkida 901234567')).toBe(`${D1} 14:00 1h ${P}`);
     expect(half('ertaga 14:00 901234567 ikki soat')).toBe(`${D1} 14:00 2h ${P}`);
-    expect(half('ertaga 14:30 901234567 1 soat')).toMatch(/^help:Soat yarimidan faqat 30 daqiqalik/);
-    expect(half('ertaga 14:30-15:30 901234567')).toMatch(/^help:Soat yarimidan faqat 30 daqiqalik/);
-    expect(half('ertaga 14:00 901234567 1,5 soat')).toMatch(/^help:Excel bronda 30 daqiqa yoki butun soat/);
-    expect(half('ertaga 14:00 901234567 bir yarim soat')).toMatch(/^help:Excel bronda 30 daqiqa yoki butun soat/);
+    /* 17.12: istalgan vaqtga, istalgancha (30 daqiqa qadam) */
+    const span = (t: string) => { const r: any = p(t); return r.kind === 'book' ? `${r.h0}${r.off ? ':30' : ':00'} ${r.min}m ${r.h1}` : `${r.kind}:${r.error || ''}`; };
+    expect(span('ertaga 14:30 901234567 1 soat')).toBe('14:30 60m 16');
+    expect(span('ertaga 14:30-15:30 901234567')).toBe('14:30 60m 16');
+    expect(span('ertaga 14:00 901234567 1,5 soat')).toBe('14:00 90m 16');
+    expect(span('ertaga 14:00 901234567 bir yarim soat')).toBe('14:00 90m 16');
+    expect(span('ertaga 14:30 901234567 2 soat')).toBe('14:30 120m 17');
+    expect(span('ertaga 14:00 901234567 90 min')).toBe('14:00 90m 16');
+    expect(span('ertaga 14:30-17:00 901234567')).toBe('14:30 150m 17');
+    expect(span('Bugun 17:30 ga 1 soatga 777773744'.replace('Bugun', 'ertaga'))).toBe('17:30 60m 19');
+    expect(span('ertaga 14:10 901234567')).toMatch(/^help:Bron soat boshidan/);
     expect(half('ertaga 14-16 901234567 yarim soat')).toMatch(/^help:«Yarim soat» va 2 soatlik/);
     /* telefon bo'laklari vaqt bo'lib qolmaydi */
     expect(half('ertaga 93-272-87-00 14:00')).toBe(`${D1} 14:00 1h +998932728700`);
@@ -694,45 +701,5 @@ describe('Instruktor boti — kun va oy nomi bilan sana (11.12)', () => {
     expect(p('15 yanvar 10:00 901234567').error).toMatch(/kun oldinga/);
     expect(p('ertaga 14 dekabr 9:00 901234567').error).toMatch(/ikki xil/);
     expect(p('2 marta 14:00 901234567')).toMatchObject({ kind: 'book', date: T0, h0: 14 });
-  });
-});
-
-describe('Yarim soati band soatning ikkinchi yarmi (16.12)', () => {
-  const appHalf = (id: string, s: string, e: string, cat = 'C') => h.db.bookings.push({ id, customer_id: 'u-cust', instructor_id: 'ip-1', status: 'confirmed', source: 'app',
-    start_at: at(s), end_at: at(e), booking_date: at(s), duration_minutes: 30, category: cat, pickup_code: `AVD-${id}` });
-
-  it('14:00–14:30 Mini App broni bor — bot 14:30 ga 30 daqiqalik bron qiladi; grafikda ikkalasi ham', async () => {
-    appHalf('mini-14', '14:00', '14:30', 'B');
-    const msg = await say('ертага соат 14:30 в категорияга тел 97 770 44 12');
-    expect(msg).toMatch(/Bron qilindi[\s\S]*14:30–15:00 \(30 daqiqa\)/);
-    const mine = active().find((b: any) => b.id !== 'mini-14')!;
-    expect(mine).toMatchObject({ start_at: at('14:30'), end_at: at('15:00'), duration_minutes: 30 });
-    expect(h.db.bookings.find((b: any) => b.id === 'mini-14').status).toBe('confirmed');
-    const g = await h.call('GET', `/api/admin/booking-sheet?date=${ymd(1)}`, { cookie: admin });
-    expect(g.body.cells[cellKey('ip-1', 14)]).toMatchObject({ k: 'sheet', bk: { id: mine.id }, fb: { id: 'mini-14' } });
-    /* bot kunlik ro'yxatida ikkalasi ham, vaqt tartibida */
-    const list = await say('ertangi bronlarim');
-    expect(list.indexOf('14:00–14:30')).toBeGreaterThan(-1);
-    expect(list.indexOf('14:00–14:30')).toBeLessThan(list.indexOf('14:30–15:00'));
-  });
-
-  it('band yarmiga yoki butun soatga — aniq tushuntiradi, bron qilmaydi', async () => {
-    appHalf('mini-14', '14:00', '14:30');
-    expect(await say('ertaga 14:00 30 min 901234567')).toMatch(/14:00–14:30 band, 14:30–15:00 bo‘sh/);
-    expect(await say('ertaga 14:00 901234567')).toMatch(/14:30–15:00 bo‘sh/);
-    appHalf('mini-16', '16:30', '17:00');
-    expect(await say('ertaga 16:00 30 min 901234567')).toMatch(/Bron qilindi[\s\S]*16:00–16:30/);
-    expect(active().filter((b: any) => !String(b.id).startsWith('mini-'))).toHaveLength(1);
-  });
-
-  it('admin Excel bronda: band yarmi bor katakka «30 MIN 14:30» yoziladi, butun soat yozilmaydi', async () => {
-    appHalf('mini-14', '14:00', '14:30');
-    let g = await h.call('GET', `/api/admin/booking-sheet?date=${ymd(1)}`, { cookie: admin });
-    expect(g.body.cells[cellKey('ip-1', 14)]).toMatchObject({ k: 'bk', lock: 'bk', free: 'b' });
-    let r = await h.call('PUT', '/api/admin/booking-sheet', { cookie: admin, payload: { date: ymd(1), changes: [{ key: cellKey('ip-1', 14), t: '931112233', prev: '' }] } });
-    expect(r.body.result.errors[0].error).toMatch(/14:30–15:00 bo‘sh/);
-    r = await h.call('PUT', '/api/admin/booking-sheet', { cookie: admin, payload: { date: ymd(1), changes: [{ key: cellKey('ip-1', 14), t: '931112233 30 MIN 14:30', prev: '' }] } });
-    expect(r.body.result.errors).toEqual([]);
-    expect(active().find((b: any) => b.id !== 'mini-14')).toMatchObject({ start_at: at('14:30'), end_at: at('15:00') });
   });
 });

@@ -32,8 +32,8 @@ export type SheetData = {
 
 export type BlockKind = 'bron' | 'app' | 'band' | 'own' | 'off';
 export type SheetBlock = { col: number; h0: number; h1: number; kind: BlockKind; main: string; sub: string; paid: boolean; live: boolean;
-  /** yarim soatlik bron: a — soatning birinchi yarmi, b — ikkinchi yarmi */
-  half?: 'a' | 'b' };
+  /** aniq boshlanish/tugash (soatda, kasr bilan): 17.5 — 17:30. Bo'lmasa h0/h1 */
+  t0?: number; t1?: number };
 export type SheetPart = {
   title: string; line: string; part: string; footer: string;
   cols: Array<{ name: string; phone: string; color: string; group: string }>;
@@ -84,27 +84,6 @@ function label(c: SheetCell): { kind: BlockKind; id: string; main: string; sub: 
   return null;
 }
 
-/** 30 daqiqalik bronlar katakning o'z yarmida: 14:00 — yuqorida, 14:30 — pastda.
-    Bir katakda ikkita bo'lishi mumkin (Mini App 14:00 + bot 14:30). */
-function halfParts(c: SheetCell, h: number): Array<{ half: 'a' | 'b'; l: NonNullable<ReturnType<typeof label>> }> | null {
-  if (c.k !== 'sheet' && c.k !== 'bk') return null;
-  const halfOf = (x: { start?: string | null; min?: number | null }) => {
-    const ms = Date.parse(String(x.start || ''));
-    if (!(Number(x.min) > 0 && Number(x.min) <= 30) || !Number.isFinite(ms)) return null;
-    const d = new Date(ms + 5 * 3600e3);                    // Toshkent vaqti
-    if (d.getUTCHours() !== h) return null;
-    return d.getUTCMinutes() >= 30 ? 'b' : 'a';
-  };
-  const out: Array<{ half: 'a' | 'b'; l: NonNullable<ReturnType<typeof label>> }> = [];
-  const ha = halfOf(c), l = label(c);
-  if (ha && l) out.push({ half: ha, l });
-  if (c.fb) {
-    const hb = halfOf(c.fb), lf = label({ ...c.fb, k: 'bk' } as SheetCell);
-    if (hb && lf && hb !== ha) out.push({ half: hb, l: lf });
-  }
-  return out.length ? out : null;
-}
-
 /**
  * Jadval → rasm qismlari. Yozuvi yo'q kun — [] (bot matn yuboradi).
  * nowMs — bugungi o'tgan soatlar och rangda.
@@ -121,17 +100,37 @@ export function buildSheetParts(d: SheetData, o: {
   const maxCols = o.maxCols || MAX_COLS;
   const only = o.only ? new Set(o.only.map(String)) : null;
   /* har instruktor uchun bloklar (ketma-ket bir xil yozuv — bitta blok) */
+  /* bron katakning qaysi qismida: 17:30–18:30 → 17-katakning pastki yarmi + 18-ning yuqori yarmi (17.12) */
+  const hourMs = (h: number) => Date.parse(`${d.date}T${String(h).padStart(2, '0')}:00:00+05:00`);
+  const frac = (x: { start?: string | null; end?: string | null }, h: number): [number, number] => {
+    const s0 = Date.parse(String(x.start || '')), e0 = Date.parse(String(x.end || ''));
+    if (!Number.isFinite(s0) || !Number.isFinite(e0)) return [h, h + 1];
+    const hs = hourMs(h), c = (v: number) => Math.min(1, Math.max(0, Math.round(((v - hs) / 3600e3) * 4) / 4));
+    return [h + c(s0), h + c(e0)];
+  };
   const perIns = d.instructors.map((ins, idx) => {
-    const blocks: Array<Omit<SheetBlock, 'col'> & { id: string }> = [];
+    type Seg = Omit<SheetBlock, 'col'> & { id: string; t0: number; t1: number };
+    const segs: Seg[] = [];
     for (const h of d.hours) {
       const c = d.cells[`${ins.id}|${String(h).padStart(2, '0')}`];
       const l = c ? label(c) : null;
       if (!l) continue;
-      const hp = halfParts(c, h);
-      if (hp) { for (const x of hp) blocks.push({ h0: h, h1: h + 1, ...x.l, id: `${x.l.id}#${h}${x.half}`, half: x.half }); continue; }
+      const bron = c.k === 'sheet' || c.k === 'bk';
+      const [a0, a1] = bron ? frac(c, h) : [h, h + 1];
+      if (a1 > a0) segs.push({ h0: h, h1: h + 1, t0: a0, t1: a1, ...l });
+      /* shu soatning boshqa yarmidagi bron (Mini App 14:00 + bot 14:30) */
+      if (bron && c.fb) {
+        const lf = label({ ...c.fb, k: 'bk' } as SheetCell);
+        const [b0, b1] = frac(c.fb, h);
+        if (lf && b1 > b0 && (b1 <= a0 || b0 >= a1)) segs.push({ h0: h, h1: h + 1, t0: b0, t1: b1, ...lf });
+      }
+    }
+    segs.sort((x, y) => x.t0 - y.t0);
+    const blocks: Seg[] = [];
+    for (const g of segs) {
       const last = blocks[blocks.length - 1];
-      if (last && last.id === l.id && last.h1 === h) { last.h1 = h + 1; last.paid = last.paid || l.paid; last.live = last.live || l.live; continue; }
-      blocks.push({ h0: h, h1: h + 1, ...l });
+      if (last && last.id === g.id && last.t1 === g.t0) { last.t1 = g.t1; last.h1 = Math.ceil(g.t1); last.paid = last.paid || g.paid; last.live = last.live || g.live; continue; }
+      blocks.push({ ...g, h0: Math.floor(g.t0), h1: Math.ceil(g.t1) });
     }
     const real = blocks.filter((b) => b.kind === 'bron' || b.kind === 'app' || b.kind === 'band');
     return { ins, color: PAL[idx % PAL.length], blocks, real };
@@ -185,8 +184,8 @@ export function buildSheetParts(d: SheetData, o: {
       cols: chunk.map((x) => ({ name: x.ins.name, phone: x.ins.phone ? shortPhone(x.ins.phone) : '', color: x.color, group: x.ins.group })),
       hours, past,
       blocks: chunk.flatMap((x, col) => x.blocks
-        .map((b) => ({ ...b, h0: Math.max(b.h0, h0), h1: Math.min(b.h1, h1) }))
-        .filter((b) => b.h1 > b.h0)
+        .map((b) => ({ ...b, h0: Math.max(b.h0, h0), h1: Math.min(b.h1, h1), t0: Math.max(b.t0, h0), t1: Math.min(b.t1, h1) }))
+        .filter((b) => b.h1 > b.h0 && b.t1 > b.t0)
         .map(({ id: _id, ...b }) => ({ ...b, col }))),
       marks: chunk.flatMap((x, col) => ((o.marks || {})[x.ins.id] || []).filter((h) => h >= h0 && h < h1).map((h) => ({ col, h }))),
     });
@@ -266,10 +265,16 @@ export function sheetPartSvg(p: SheetPart): string {
 
   /* bloklar — panjara ustidan */
   p.blocks.forEach((b, bi) => {
-    const k = KIND[b.kind], r0 = p.hours.indexOf(b.h0);
+    const t0 = b.t0 ?? b.h0, t1 = b.t1 ?? b.h1, span = t1 - t0;
+    const k = KIND[b.kind], r0 = p.hours.indexOf(Math.floor(t0));
     if (r0 < 0) return;
-    const x = HC + b.col * CW, y = top + r0 * ROW + (b.half === 'b' ? ROW / 2 : 0);
-    const h = b.half ? ROW / 2 : (b.h1 - b.h0) * ROW, tall = !b.half && b.h1 - b.h0 > 1;
+    const x = HC + b.col * CW, y = top + (r0 + t0 - Math.floor(t0)) * ROW;
+    const h = span * ROW, tall = span > 1, small = span < 1;
+    /* soat boshidan/oxiridan emas (17:30–18:30) — vaqti yoziladi */
+    const hmF = (t: number) => `${String(Math.floor(t)).padStart(2, '0')}:${String(Math.round((t % 1) * 60)).padStart(2, '0')}`;
+    const odd = t0 % 1 !== 0 || t1 % 1 !== 0;
+    const durT = `${String(span).replace('.', ',')} soat`;
+    const subNoDaq = b.sub.split(' · ').filter((z) => !/^\d+ daq$/.test(z)).join(' · ');
     const dim = p.past.includes(b.h1 - 1);
     o.push(`<g${dim ? ' opacity="0.72"' : ''}>`);
     const bg = b.kind === 'bron' || b.kind === 'app' ? tint(p.cols[b.col].color, 0.9) : k.bg;
@@ -280,11 +285,10 @@ export function sheetPartSvg(p: SheetPart): string {
       o.push('</g>');
     }
     o.push(`<rect x="${x}" y="${y}" width="8" height="${h}" fill="${k.bar}"/>`);
-    const tx = x + 20, room = CW - 30 - (b.paid || b.live ? (b.half ? 24 : 34) : 0);
-    if (b.half) {
-      /* yarim katak: bitta qator — raqam va qisqa izoh */
-      const sub = b.sub.split(' · ').filter((x) => !/^\d+ daq$/.test(x)).join(' · ');   // yarim katakning o'zi 30 daqiqani ko'rsatadi
-      const t = `${String(b.h0).padStart(2, '0')}:${b.half === 'b' ? '30' : '00'}  ${b.main}${sub ? ` · ${sub}` : ''}`;
+    const tx = x + 20, room = CW - 30 - (b.paid || b.live ? (small ? 24 : 34) : 0);
+    if (small) {
+      /* yarim katak: bitta qator — vaqt, raqam va qisqa izoh (katakning o'zi 30 daqiqani ko'rsatadi) */
+      const t = `${hmF(t0)}  ${b.main}${subNoDaq ? ` · ${subNoDaq}` : ''}`;
       o.push(`<text x="${tx}" y="${y + h / 2 + 7}" font-size="19" font-weight="700" fill="${k.fg}">${xml(fit(t, room, 19, 0.5))}</text>`);
       if (b.paid || b.live) {
         const cx = x + CW - 16, cy = y + h / 2;
@@ -300,8 +304,9 @@ export function sheetPartSvg(p: SheetPart): string {
     /* uzun raqam/yozuv — shrift kichrayadi (24 gacha), keyin «…» */
     const ms = Math.max(24, Math.min(big, Math.floor(room / (Math.max(1, b.main.length) * 0.53))));
     const lines: Array<[string, number, string]> = [[b.main, ms, k.fg]];
-    if (b.sub) lines.push([b.sub, 19, k.sub]);
-    if (tall && (b.kind === 'bron' || b.kind === 'app' || b.kind === 'band')) lines.push([`${pad(b.h0)}–${pad(b.h1)} · ${b.h1 - b.h0} soat`, 19, k.sub]);
+    const sub = odd && !tall ? [`${hmF(t0)}–${hmF(t1)}`, subNoDaq].filter(Boolean).join(' · ') : b.sub;
+    if (sub) lines.push([sub, 19, k.sub]);
+    if (tall && (b.kind === 'bron' || b.kind === 'app' || b.kind === 'band')) lines.push([`${hmF(t0)}–${hmF(t1)} · ${durT}`, 19, k.sub]);
     /* bir soatlik katakka ikki qator sig'adi */
     const shown = tall ? lines : lines.slice(0, 2);
     const block = shown.reduce((a, [, s], i) => a + s + (i ? 6 : 0), 0);

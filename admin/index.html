@@ -5670,7 +5670,8 @@ function xbCellParts(r, c){
     const ph = dr.t ? xbPhone(dr.t) : null;
     /* saqlansa nima bo'ladi: bron · toifa · davomiylik */
     const run = ph ? xbRun(r, c) : null;
-    const dur = !ph ? '' : (xbIsHalf(dr.t) ? ' · 30 daq' : run && run.n > 1 ? ` · ${run.n} soat` : ' · 1 soat') + (xbIsAuto(dr.t) ? ' · 🚗 avtomat' : '');
+    const dm = run ? run.min : (xbIsHalf(dr.t) ? 30 : 60);
+    const dur = !ph ? '' : (dm < 60 ? ` · ${dm} daq` : ` · ${String(dm / 60).replace('.', ',')} soat`) + (xbIsAuto(dr.t) ? ' · 🚗 avtomat' : '');
     const late = ph && xbStarted(r) && !(xbSrv(key)?.bk && xbDigits(xbSrv(key).bk.phone) === xbDigits(ph));
     inner = dr.t ? `<span class="xt">${esc(dr.t)}</span><span class="xs">${late ? 'soat boshlangan — bron bo‘lmaydi' : ph ? `bron · ${esc(xbCatOf(dr.t, ins))} toifa${dur}` : 'band'}</span>` : `<span class="xt muted">o‘chiriladi</span>`;
   } else if (s && (s.k === 'sheet' || s.k === 'note')) {
@@ -5680,7 +5681,7 @@ function xbCellParts(r, c){
     if (s.e) cls.push('err');
     if (s.lock) cls.push('lk');
     const b = s.bk;
-    const f = live && s.fb && s.fb.min && s.fb.min < 60 ? s.fb : null;
+    const f = live && s.fb ? s.fb : null;
     const sub = live ? [xbIsAuto(s.t) ? '🚗' : '', b?.code || 'bron', b?.cat ? `${b.cat} toifa` : '', xbDurTxt(b?.min), b?.paid ? '✓' : '',
         f ? `+ ${hm(f.start)} ${f.phone ? xbDigits(f.phone) : f.name || ''} (${XB_TAG[f.src] || 'bron'})` : ''].filter(Boolean).join(' · ')
       : b && b.status === 'cancelled' ? 'bekor qilingan' : '';
@@ -5725,7 +5726,12 @@ function xbRun(r, c){
   const same = rr => rr >= 0 && rr < XB.d.hours.length && xbPhone(xbText(xbKey(rr, c))) === ph;
   let r0 = r; while (same(r0 - 1)) r0--;
   let r1 = r; while (same(r1 + 1)) r1++;
-  return { r0, n: r1 - r0 + 1, ph };
+  /* 17.12: birinchi katak «30 MIN 17:30» — yarimidan; oxirgisi «30 MIN» — yarimda tugaydi */
+  const h0 = XB.d.hours[r0], t0 = xbText(xbKey(r0, c)), t1 = xbText(xbKey(r1, c));
+  const second = (t, h) => xbIsHalf(t) && new RegExp(`(^|[^\\d:.])0?(?:${h}|${h > 12 ? h - 12 : h})[:.]30(?!\\d)`).test(t);
+  const off = second(t0, h0) ? 30 : 0, cut = r1 > r0 || !off ? (xbIsHalf(t1) && !second(t1, XB.d.hours[r1]) ? 30 : 0) : 0;
+  const min = (r1 - r0 + 1) * 60 - off - cut;
+  return { r0, n: r1 - r0 + 1, ph, min };
 }
 function xbCellHtml(r, c){
   const p = xbCellParts(r, c);

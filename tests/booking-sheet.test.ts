@@ -469,8 +469,8 @@ describe('Grafik rasmi: yarim soatlik bronlar katakning o‘z yarmida (16.12)', 
         'ip-1|15': { k: 'bk', phone: '+998901112233', min: 30, start: iso('15:30'), end: iso('16:00'), src: 'app', cat: 'B' },
       },
     } as any, { title: 't', line: 'l', at: 'a', nowMs: Date.parse(iso('08:00')) });
-    const bl = parts[0].blocks.map((b: any) => [b.h0, b.half, b.main]);
-    expect(bl).toEqual(expect.arrayContaining([[14, 'b', '97 770 44 12'], [14, 'a', '77 325 06 09'], [15, 'b', '90 111 22 33']]));
+    const bl = parts[0].blocks.map((b: any) => [b.t0, b.t1, b.main]);
+    expect(bl).toEqual(expect.arrayContaining([[14.5, 15, '97 770 44 12'], [14, 14.5, '77 325 06 09'], [15.5, 16, '90 111 22 33']]));
     const { renderSheetSvg } = await import('../backend/src/sheet-image.js') as any;
     if (renderSheetSvg) expect(String(renderSheetSvg(parts[0]))).toContain('77 325 06 09');
   });

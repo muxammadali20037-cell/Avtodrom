@@ -8,7 +8,7 @@ import { loadTariffs } from './pricing.js';
 import { loadPackagePrices, priceWithPackage, insertBookings } from './packages.js';
 import type { StaffIdentity } from './staff-auth.js';
 import {
-  SHEET_HOURS, cellKey, parseKey, hourStartMs, cleanText, parsePhone, parseCategory, parseHalf, parseSecondHalf, parseAuto, nameFrom,
+  SHEET_HOURS, cellKey, extraKey, parseKey, hourStartMs, cleanText, parsePhone, parseCategory, parseHalf, parseSecondHalf, parseAuto, nameFrom, sheetSpan, spanCellText,
   prettyPhone, buildRuns, loadSheet, writeSheet, type Sheet, type SheetCell, type Run, type RunInput,
 } from './booking-sheet.js';
 
@@ -199,6 +199,23 @@ export function halfMsg(free: 'a' | 'b', h: number): string {
     : `${hhmm(h, 30)}–${hhmm(h + 1, 0)} band, ${hhmm(h, 0)}–${hhmm(h, 30)} bo‘sh — 30 daqiqalik bron yozing (masalan «901234567 30 MIN»).`;
 }
 
+/**
+ * Soatdagi ikkinchi yozuv (…+, 17.12) shu soatning bo'sh yarmiga sig'adimi:
+ * faqat 30 daqiqalik raqamli yozuv; o'sha yarimni boshqa bron, izoh, yopiq/dam egallamagan.
+ */
+function extraFits(st: State, ins: string, h: number, t: string, selfId?: string | null): boolean {
+  if (!parsePhone(t) || !parseHalf(t)) return false;
+  const s = hourStartMs(st.date, h) + (parseSecondHalf(t, h) ? 1800e3 : 0), e = s + 1800e3;
+  const main = st.sheet.cells[cellKey(ins, h)];
+  if (main?.t && !main.b) return false;                         // izoh / BAND — butun soat
+  for (const b of st.day) {
+    if (String(b.instructor_id) !== ins || (selfId && String(b.id) === String(selfId))) continue;
+    if (!BUSY.includes(String(b.status))) continue;
+    if (Date.parse(b.start_at) < e && Date.parse(b.end_at) > s) return false;
+  }
+  return !(st.blocks.get(ins) || []).some((x) => Date.parse(x.start_at) < e && Date.parse(x.end_at) > s);
+}
+
 function view(st: State, me: StaffIdentity) {
   const today = tashkentYmdOf(Date.now());
   const cells: Record<string, any> = {};
@@ -239,13 +256,19 @@ function humanError(e: any): string {
 }
 
 /** Bir instruktorning bir kunlik ustuni (instruktor boti uchun) */
-export type DayCell = { h: number; key: string; start: number; end: number; sc: SheetCell | null; lock: string | null; free: 'a' | 'b' | null; out: any };
+export type DayCell = { h: number; key: string; start: number; end: number; sc: SheetCell | null; lock: string | null; free: 'a' | 'b' | null; out: any;
+  /** shu soatdagi ikkinchi yozuv (…+): boshqa yarmidagi bron */
+  xkey: string; xsc: SheetCell | null; xlock: string | null; xbk: any };
 export type InsDay = { ins: { id: string; name: string; phone: string | null; categories: string[] } | null; cells: DayCell[] };
 function dayOf(st: State, insId: string): InsDay {
   const ins = st.insMap.get(String(insId)) || null;
   const cells = SHEET_HOURS.map((h) => {
     const c = cellInfo(st, String(insId), h);
-    return { h, key: c.key, start: c.s, end: c.e, sc: c.sc || null, lock: c.lock as string | null, free: c.free, out: c.out as any };
+    const xkey = extraKey(String(insId), h);
+    const xs = st.sheet.cells[xkey]?.t ? st.sheet.cells[xkey] : null;
+    const xb = xs?.b ? st.byId.get(String(xs.b)) : null;
+    return { h, key: c.key, start: c.s, end: c.e, sc: c.sc || null, lock: c.lock as string | null, free: c.free, out: c.out as any,
+      xkey, xsc: xs, xlock: xb && xb.status !== 'cancelled' ? lockedReason(st, xb) : null, xbk: xb ? bkOut(st, xb) : null };
   });
   return { ins, cells };
 }
@@ -326,6 +349,13 @@ export async function applySheetChanges(o: ApplyOpts): Promise<ApplyResult> {
     }
     const info = cellInfo(st, p.ins, p.h);
     if (info.e <= now) { errors.push({ key, error: 'Bu soat o‘tib ketgan' }); continue; }
+    if (p.x) {
+      /* soatdagi ikkinchi yozuv: o'z broni to'langan/boshlangan bo'lsa — qulf; yangi matn — bo'sh yarimga sig'sin */
+      const xb = st.sheet.cells[key]?.b ? st.byId.get(String(st.sheet.cells[key].b)) : null;
+      const xl = xb && xb.status !== 'cancelled' ? lockedReason(st, xb) : null;
+      if (xl) { errors.push({ key, error: LOCK_MSG[xl] || 'Bu bronni o‘zgartirib bo‘lmaydi' }); continue; }
+      if (t && !extraFits(st, p.ins, p.h, t, xb?.id)) { errors.push({ key, error: 'Bu yarim soat band.' }); continue; }
+    } else
     /* Yozuvli katakda — faqat uning broni to'langan/boshlangan bo'lsa qulf;
        yozuvsiz katakda — boshqa bron, instruktor yopgan yoki grafik bo'yicha dam */
     if (info.lock && !(t && halfFits(info.free, t, p.h))) {
@@ -354,10 +384,10 @@ export async function applySheetChanges(o: ApplyOpts): Promise<ApplyResult> {
   for (const insId of new Set([...changed].map((k) => parseKey(k)!.ins))) {
     const ins = st.insMap.get(insId)!;
     const inputs: RunInput[] = [];
-    for (const h of SHEET_HOURS) {
-      const key = cellKey(insId, h);
+    for (const [h, key] of SHEET_HOURS.flatMap((hh) => [[hh, cellKey(insId, hh)], [hh, extraKey(insId, hh)]] as Array<[number, string]>)) {
       const c = work[key];
       if (!c?.t) continue;
+      const isX = key.endsWith('+');
       /* «14:30» — bron soat yarimidan (30 daqiqa); boshlangan-boshlanmagani ham shundan */
       const off = parsePhone(c.t) && parseSecondHalf(c.t, h) ? 30 : 0;
       if (hourStartMs(date, h) + off * 60000 <= now) {
@@ -369,8 +399,11 @@ export async function applySheetChanges(o: ApplyOpts): Promise<ApplyResult> {
         }
         continue;
       }
-      const ci = cellInfo(st, insId, h);
-      if (ci.lock && !halfFits(ci.free, c.t, h)) continue;      // to'langan / boshlangan bron — chegara
+      if (isX) { if (!extraFits(st, insId, h, c.t, c.b)) continue; }
+      else {
+        const ci = cellInfo(st, insId, h);
+        if (ci.lock && !halfFits(ci.free, c.t, h)) continue;      // to'langan / boshlangan bron — chegara
+      }
       const phone = parsePhone(c.t);
       if (!phone) continue;
       inputs.push({ h, key, phone, cat: parseCategory(c.t), half: parseHalf(c.t), off, auto: parseAuto(c.t), text: c.t });
@@ -691,8 +724,10 @@ export async function moveCellBooking(date: string, key: string, to: { date: str
   if (!cb) throw Object.assign(new Error('Bu katakda bron yo‘q'), { statusCode: 404 });
   if (cb.err) throw Object.assign(new Error(cb.err), { statusCode: 409 });
   const b = cb.b, min = durOf(b);
-  if (min !== 30 && min % 60) throw Object.assign(new Error(`Bu bron ${min} daqiqalik — Excel bronda faqat 30 daqiqa yoki butun soat. «Bronlar» bo‘limida o‘zgartiring.`), { statusCode: 400 });
-  const n = min === 30 ? 1 : min / 60;
+  if (min <= 0 || min % 30) throw Object.assign(new Error(`Bu bron ${min} daqiqalik — Excel bronda 30 daqiqa qadam bilan. «Bronlar» bo‘limida o‘zgartiring.`), { statusCode: 400 });
+  /* bron soat yarimidan boshlangan bo'lsa — yangi joyda ham (17:30 → 10:30) */
+  const off = new Date(b.start_at).getUTCMinutes() === 30 ? 30 : 0;
+  const { n } = sheetSpan(to.h, off, min);
   if (!SHEET_HOURS.includes(to.h) || !SHEET_HOURS.includes(to.h + n - 1)) throw Object.assign(new Error('Bu soatga sig‘maydi (jadval 6:00–22:00)'), { statusCode: 400 });
   const u = st.users.get(String(b.customer_id));
   const digits = String(u?.phone || '').replace(/\D/g, '').slice(-9);
@@ -704,11 +739,11 @@ export async function moveCellBooking(date: string, key: string, to: { date: str
   const def = ins.categories.includes('B') ? 'B' : ins.categories[0] || 'B';
   if (!ins.categories.includes(cat)) throw Object.assign(new Error(`${ins.name} ${cat} toifani o‘rgatmaydi`), { statusCode: 400 });
   const realName = u?.full_name && !/^Mijoz\b/i.test(u.full_name) ? ` ${u.full_name}` : '';
-  /* 14:30–15:00 bron — yangi joyda ham soat yarimidan */
-  const off30 = min === 30 && new Date(b.start_at).getUTCMinutes() === 30;
+  const off30 = off === 30;
   /* avtomat mashinadagi bron — yangi joyda ham avtomatda (bandligi qayta tekshiriladi) */
   const auto = cb.keys.some((k) => parseAuto(st.sheet.cells[k]?.t));
-  const text = `${digits}${cat !== def ? '/' + cat : ''}${min === 30 ? '/30 MIN' : ''}${off30 ? ` ${to.h}:30` : ''}${auto ? ' AVTOMAT' : ''}${realName}`.slice(0, 80);
+  const base = `${digits}${cat !== def ? '/' + cat : ''}`, tail = `${auto ? ' AVTOMAT' : ''}${realName}`;
+  const textOf = (h: number) => spanCellText(base, h, to.h, off, min, tail).slice(0, 80);
   const keys = Array.from({ length: n }, (_, i) => cellKey(to.ins, to.h + i));
   const own = new Set(cb.keys);
   for (const k of keys) {
@@ -722,7 +757,7 @@ export async function moveCellBooking(date: string, key: string, to: { date: str
   try {
     res = await applySheetChanges({
       date: to.date, actor: o.actor, adminUser: o.adminUser, audit: o.audit, strict: true, notePrefix: 'Excel bron (ko‘chirildi)',
-      changes: keys.map((k) => ({ key: k, t: text, prev: to.date === date && own.has(k) ? '' : (dst.sheet.cells[k]?.t || '') })),
+      changes: keys.map((k) => ({ key: k, t: textOf(Number(k.split('|')[1])), prev: to.date === date && own.has(k) ? '' : (dst.sheet.cells[k]?.t || '') })),
     });
   } catch (e) { res = null; console.error('move: create failed', e); }
   const made = res?.created?.[0];
@@ -776,7 +811,7 @@ export async function publicSheetData(date: string) {
       }
       /* shu soatning ikkinchi yarmidagi boshqa bron (Mini App / qo'lda) — rasmda yarim katak */
       const f = o.fb || null;
-      if (f && f.min && f.min < 60 && !chequeOnly(st, { id: f.id, source: f.src })) {
+      if (f && !chequeOnly(st, { id: f.id, source: f.src })) {
         x.fb = { name: f.name || null, phone: f.phone || null, code: f.code || null, status: f.status || null, min: f.min, paid: !!f.paid, src: f.src || null, start: f.start, end: f.end, cat: f.cat || null };
         bronIds.add(String(f.id)); used.add(i.id);
       }
