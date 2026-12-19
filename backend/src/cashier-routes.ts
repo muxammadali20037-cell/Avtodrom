@@ -581,6 +581,22 @@ async function startPaidLesson(o: { user: any; ip: any; tgId: number; found: Fou
   const fail = (status: number, error: string, extra: Record<string, unknown> = {}) => ({ status, body: { ok: false, error, ...extra } });
   const mine = String(booking.instructor_id || '') === String(ip.id);
   const st = String(booking.status);
+  /* O'ZINING DARSI ALLAQACHON BOSHLANGAN (19.12): «Boshlash» bosilgan, server
+     darsni boshlagan, lekin javob telefonga yetmagan (internet uzildi) —
+     instruktor qayta bosadi. Ilgari 409 «allaqachon boshlangan» chiqib, ilovada
+     taymer ko'rinmasdi (dars hisobotda bor edi). Endi — oddiy javob, taymer chiqadi. */
+  if (st === 'in_progress' && mine) {
+    return { status: 200, body: {
+      ok: true, already_started: true, booking, open: isOpenBooking(booking), minutes: minutesOf(booking),
+      receipt_code: code, short_code: payment.short_code || null, transferred_from: null, warning: null,
+    } };
+  }
+  if (st === 'in_progress') {
+    const who = booking.instructor_id ? await instructorNameOf(String(booking.instructor_id)).catch(() => null) : null;
+    const at = booking.arrived_at
+      ? new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(booking.arrived_at)) : '';
+    return fail(409, `Bu chek bilan dars allaqachon boshlangan${who || at ? ` (${[who, at ? `${at} da` : ''].filter(Boolean).join(', ')})` : ''}`, { status: st });
+  }
   if (st !== 'confirmed') {
     /* Mijoz kech qoldi — bron avtomatik yopilgan. Instruktor nima
        qilishni bilsin: kassadan yangi chek. */
@@ -753,7 +769,10 @@ export async function startFromBot(user: any, ip: any, telegramId: number, raw: 
   const found = await paidReceipt(code, short);
   if ('error' in found) return `⚠️ ${esc(found.error)}`;
   const r = await startPaidLesson({ user, ip, tgId: telegramId, found });
-  if (!r.body.ok) return `⚠️ ${esc(r.body.error)}`;
+  if (!r.body.ok) {
+    console.warn('[bot] scan start rejected:', JSON.stringify({ code: found.payment?.receipt_code, booking: found.booking?.id, status: found.booking?.status, error: r.body.error }));
+    return `⚠️ ${esc(r.body.error)}`;
+  }
   const b = r.body.booking;
   const cust = b.customer_id
     ? (await supabaseRest<any[]>('users', { query: `?id=eq.${q(String(b.customer_id))}&select=full_name,phone&limit=1` }).catch(() => []))[0]
@@ -763,7 +782,7 @@ export async function startFromBot(user: any, ip: any, telegramId: number, raw: 
   const mins = Number(r.body.minutes || 60);
   const dur = mins % 60 ? `${Math.floor(mins / 60) ? `${Math.floor(mins / 60)} soat ` : ''}${mins % 60} daqiqa` : `${mins / 60} soat`;
   return [
-    '✅ Chek urildi — dars boshlandi',
+    r.body.already_started ? '✅ Bu dars allaqachon boshlangan — vaqt ketmoqda' : '✅ Chek urildi — dars boshlandi',
     `👤 ${esc(cust?.full_name || 'O‘quvchi')}${cust?.phone ? ` · ${esc(cust.phone)}` : ''}`,
     `⏱ ${dur}${b.category ? ` · ${b.category} toifa` : ''} · ${end} gacha`,
     `🧾 ${r.body.short_code ? `${r.body.short_code} · ` : ''}${r.body.receipt_code}`,
@@ -2476,6 +2495,12 @@ export async function registerCashierRoutes(
 
       if (!found || 'error' in found) return reply.code(found?.status ?? 404).send({ ok: false, error: found?.error || 'To‘langan chek topilmadi' });
       const r = await startPaidLesson({ user, ip, tgId: Number(tgUser.id), found });
+      /* Rad etilsa — sababi jurnalga (19.12: instruktor 15 daqiqa davomida
+         80 marta bosgan, lekin nima deyilgani hech qayerda qolmagan edi) */
+      if (r.status !== 200) {
+        request.log.warn({ scan: { code: found.payment?.receipt_code || code, booking: found.booking?.id, status: found.booking?.status,
+          booking_ins: found.booking?.instructor_id || null, scanner: ip?.id || null, http: r.status, error: r.body?.error } }, 'scan start rejected');
+      }
       return reply.code(r.status).send(r.body);
     } catch (e: any) {
       const msg = String(e?.message || '');

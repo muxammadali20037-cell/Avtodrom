@@ -1264,10 +1264,15 @@ async function startFromScan(code){
       $('snOk').onclick = closeSheet; return;
     }
     closeSheet();
+    /* Dars avval boshlangan (javob telefonga yetmagan edi) — endi taymer chiqadi */
+    if (d && d.already_started) { toast('Bu dars allaqachon boshlangan — vaqt ketmoqda'); return; }
     const started = d && d.transferred_from !== null && d.transferred_from !== undefined ? 'Dars boshlandi — bron sizga o‘tdi' : 'Dars boshlandi';
     toast(d && d.warning ? `${started}. ${d.warning}` : started);
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = '🚗 Darsni boshlash'; }
+    /* Xato bo'lsa ham ro'yxat yangilansin: dars aslida boshlangan bo'lsa taymer ko'rinsin */
+    S.calc = null; loadBookings();
+    if (/allaqachon boshlangan/i.test(String(e.message))) { closeSheet(); toast(e.message); return; }
     if (/yakunlanmagan/i.test(String(e.message))) {
       const active = (S.bookings || []).find(b => b.status === 'in_progress');
       sheet(`<h2 style="margin:0 0 4px">Avvalgi dars yakunlanmagan</h2>

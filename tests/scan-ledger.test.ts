@@ -153,6 +153,23 @@ describe('Chekni istalgan instruktor uradi', () => {
     expect(h.db.admin_audit_logs.filter((x: any) => x.action === 'BOOKING_FREED_BY_SCAN').length).toBe(1);
   });
 
+  it('«Boshlash» qayta bosilsa (javob yetmagan edi) — o‘z darsi: xato emas, dars qayta boshlanmaydi', async () => {
+    const { id, code } = paidBooking({ ins: 'ip-a' });
+    const first = await A('POST', '/api/instructor/scan/start', { code });
+    expect(first.status).toBe(200);
+    const arrived = bk(id).arrived_at;
+    const again = await A('POST', '/api/instructor/scan/start', { code });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ ok: true, already_started: true });
+    expect(again.body.booking.id).toBe(id);
+    expect(bk(id).arrived_at).toBe(arrived);                                     // vaqt qayta boshlanmadi
+    expect(h.db.attendance_verifications.filter((x: any) => x.booking_id === id)).toHaveLength(1);
+    /* Boshqa instruktor — 409, kim va qachon boshlagani bilan */
+    const b = await B('POST', '/api/instructor/scan/start', { code });
+    expect(b.status).toBe(409);
+    expect(b.body.error).toMatch(/allaqachon boshlangan \(Aziz Karimov, \d\d:\d\d da\)/);
+  });
+
   it('boshlangan darsning chekini boshqasi urolmaydi', async () => {
     const { code } = paidBooking({ ins: 'ip-a' });
     await A('POST', '/api/instructor/scan/start', { code });

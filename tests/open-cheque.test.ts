@@ -100,9 +100,14 @@ describe('Ochiq chek — istalgan kuni, istalgan instruktor', () => {
     expect(av[0].verification_snapshot).toMatchObject({ instructor_id: 'ip-b', amount: 220000, minutes: 60 });
     /* Qolgan 4 tasi hamon ochiq */
     expect(h.db.bookings.filter((x) => x.status === 'confirmed' && new Date(x.start_at).getUTCFullYear() === 2099)).toHaveLength(4);
-    /* Qayta urish — ruxsat yo'q */
+    /* Qayta urish — boshqa instruktorga ruxsat yo'q */
     const again = await A('POST', '/api/instructor/scan/start', { code: third.short_code });
     expect(again.status).toBe(409);
+    expect(again.body.error).toMatch(/allaqachon boshlangan \(Bobur Aliyev/);
+    /* O'zi qayta bossa — xato emas */
+    const mineAgain = await B('POST', '/api/instructor/scan/start', { code: third.short_code });
+    expect(mineAgain.status).toBe(200);
+    expect(mineAgain.body.already_started).toBe(true);
   });
 
   it('QR (to‘liq kod) bilan ham ishlaydi; boshqa toifa instruktori ura olmaydi', async () => {
@@ -201,6 +206,10 @@ describe('Instruktor boti: 4 xonali raqam — chek uriladi', () => {
     const again: string[] = [];
     await handleInstructorSheetMessage('1:instructor', B_TG, B_TG, receipts[4].short_code, again);
     expect(again.join('\n')).toMatch(/allaqachon boshlangan/);
+    /* O'zi qayta yozsa — dars ketayotgani aytiladi */
+    const mine: string[] = [];
+    await handleInstructorSheetMessage('1:instructor', A_TG, A_TG, receipts[4].short_code, mine);
+    expect(mine.join('\n')).toMatch(/allaqachon boshlangan — vaqt ketmoqda/);
   });
 
   it('noto‘g‘ri raqam — bron yozilmaydi, xabar beriladi', async () => {
