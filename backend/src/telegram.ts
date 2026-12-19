@@ -45,13 +45,59 @@ export function validateTelegramInitData(initData: string, botToken: string, max
   return user;
 }
 
-export async function telegramApi<T>(token: string, method: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(botUrl(token, method), {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const data = await response.json() as { ok: boolean; result?: T; description?: string };
-  if (!data.ok) throw new Error(data.description || `Telegram API error: ${method}`);
+/** Telegram'ning o'zi rad etgan javob (masalan «chat not found») — qayta urinilmaydi */
+export class TelegramApiError extends Error {}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/* Telegram butunlay javob bermayotgan bo'lsa, bitta so'rov ichida keyingi
+   xabarlar 3 marta kutib o'tirmasin (Vercel funksiyasi 60 s da uziladi) */
+let tgDownUntil = 0;
+
+/**
+ * Telegram'ga so'rov — tarmoq xatosiga chidamli (19.12). Vercel → api.telegram.org
+ * ulanishi ba'zan uziladi («fetch failed»: ECONNRESET, 10 s ulanish kutishi) —
+ * shunda instruktor boti javob bermay qolardi (14 kunda 8 marta), kunlik
+ * jadval va bron xabarlari yo'qolardi. Endi har urinish vaqt bilan cheklangan va
+ * 3 martagacha qayta yuboriladi (0,4 s / 1,2 s kutib). Telegram'ning o'zi rad
+ * etsa (400/403) — darhol qaytadi; 429 (≤5 s) va 5xx — qayta urinadi.
+ * Javob JSON'i o'zgarishsiz qaytadi (ok:false ham) — chaqiruvchi o'zi hal qiladi.
+ */
+export async function telegramFetchJson(token: string, method: string, init: () => RequestInit, opts: { timeoutMs?: number } = {}): Promise<any> {
+  const quick = Date.now() < tgDownUntil;
+  const TRIES = quick ? 1 : 3, WAIT = [400, 1200];
+  const base = opts.timeoutMs || 8000;
+  let last: unknown = null;
+  for (let i = 0; i < TRIES; i++) {
+    try {
+      const response = await fetch(botUrl(token, method), { ...init(), signal: AbortSignal.timeout(quick ? 5000 : i === TRIES - 1 ? base * 1.5 : base) });
+      const data = await response.json() as { ok: boolean; parameters?: { retry_after?: number } };
+      const after = Number(data?.parameters?.retry_after) || 0;
+      if (!data?.ok && i < TRIES - 1 && (response.status >= 500 || (response.status === 429 && after <= 5))) {
+        last = data; await sleep(Math.max(WAIT[i], after * 1000)); continue;
+      }
+      tgDownUntil = 0;
+      return data;
+    } catch (e) {
+      last = e;                                            // tarmoq: fetch failed / ECONNRESET / timeout
+      if (i < TRIES - 1) await sleep(WAIT[i]);
+    }
+  }
+  if (last instanceof Error || !last) {
+    tgDownUntil = Date.now() + 30000;
+    throw last instanceof Error ? last : new Error(`Telegram ${method}: javob yo‘q`);
+  }
+  return last;                                             // 5xx/429 javobi (ok:false)
+}
+
+async function telegramCall<T>(token: string, method: string, init: () => RequestInit, timeoutMs?: number): Promise<T> {
+  const data = await telegramFetchJson(token, method, init, { timeoutMs }) as { ok: boolean; result?: T; description?: string };
+  if (!data?.ok) throw new TelegramApiError(data?.description || `Telegram API error: ${method}`);
   return data.result as T;
+}
+
+export async function telegramApi<T>(token: string, method: string, body: Record<string, unknown>): Promise<T> {
+  const json = JSON.stringify(body);
+  return telegramCall<T>(token, method, () => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: json }));
 }
 
 /** Rasm (PNG) yuborish — multipart/form-data. caption ≤ 1024 belgi. */
@@ -61,10 +107,7 @@ export async function telegramSendPhoto(token: string, chatId: number, png: Uint
   if (opts.caption) form.append('caption', opts.caption);
   if (opts.parse_mode) form.append('parse_mode', opts.parse_mode);
   form.append('photo', new Blob([new Uint8Array(png)], { type: 'image/png' }), opts.filename || 'jadval.png');
-  const response = await fetch(botUrl(token, 'sendPhoto'), { method: 'POST', body: form });
-  const data = await response.json() as { ok: boolean; result?: unknown; description?: string };
-  if (!data.ok) throw new Error(data.description || 'Telegram API error: sendPhoto');
-  return data.result;
+  return telegramCall<unknown>(token, 'sendPhoto', () => ({ method: 'POST', body: form }), 15000);
 }
 
 export async function sendMiniAppStart(token: string, chatId: number, miniAppUrl: string, role: 'customer' | 'instructor' | 'admin') {

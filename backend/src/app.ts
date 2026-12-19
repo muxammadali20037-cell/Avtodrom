@@ -245,7 +245,10 @@ async function webhookDiagnostic(token: string, role: string, expectedUrl: strin
     if (role === 'instructor') {
       /* bot jurnalidan faqat vaqt va holat (matn/raqamlar ochiq ko'rsatilmaydi) */
       const log = await readBotLog();
-      out.bot = { events: log.length, last_at: log[0]?.at || null, last_ok: log[0] ? !log[0].error : null };
+      /* javob Telegram'ga yetib bormagan yozuvlar ham hisoblanadi («[yuborilmadi: …]») */
+      const bad = (e: any) => Boolean(e?.error) || /\[yuborilmadi/.test(String(e?.reply || ''));
+      const fails = log.filter(bad);
+      out.bot = { events: log.length, last_at: log[0]?.at || null, last_ok: log[0] ? !bad(log[0]) : null, failed: fails.length, last_failed_at: fails[0]?.at || null };
     }
     return out;
   } catch (error: any) { return { configured: true, role, expected_url: expectedUrl, error: String(error?.message || error) }; }

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { supabaseRest } from './supabase.js';
+import { telegramFetchJson } from './telegram.js';
 import { tashkentYmdOf, addDaysYmd } from './instructor-schedule.js';
 import type { SheetEvent } from './booking-sheet-routes.js';
 
@@ -102,10 +103,8 @@ export async function getSheetGroup(): Promise<SheetGroup | null> {
 /* Telegram (to'liq javob kerak: guruh supergroup bo'lsa yangi ID keladi) */
 /* ------------------------------------------------------------------ */
 async function tg(method: string, body: Record<string, unknown>): Promise<any> {
-  const r = await fetch(`https://api.telegram.org/bot${TOKEN()}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-  });
-  return r.json();
+  const json = JSON.stringify(body);
+  return telegramFetchJson(TOKEN(), method, () => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: json }));
 }
 let botName: string | null = null;
 export async function instructorBotUsername(): Promise<string | null> {
@@ -154,8 +153,7 @@ async function tgForm(method: string, fields: Record<string, unknown>, files: Ar
     if (v !== undefined && v !== null) form.append(k, typeof v === 'string' ? v : JSON.stringify(v));
   }
   for (const f of files) form.append(f.name, new Blob([new Uint8Array(f.png)], { type: 'image/png' }), `${f.name}.png`);
-  const r = await fetch(`https://api.telegram.org/bot${TOKEN()}/${method}`, { method: 'POST', body: form });
-  return r.json();
+  return telegramFetchJson(TOKEN(), method, () => ({ method: 'POST', body: form }), { timeoutMs: 15000 });
 }
 
 /** Guruhdagi o'sha kun xabari(lar)i: rasm(lar), tugmali xabar yoki matn */
