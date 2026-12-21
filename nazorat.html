@@ -74,7 +74,7 @@ a{color:inherit}
 .bar{max-width:1180px;margin:0 auto;padding:0 16px 12px;display:flex;align-items:center;gap:8px}
 .bar .nav{width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.14);color:#fff;font-size:22px;font-weight:700;display:grid;place-items:center;flex:none}
 .bar .today{height:40px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.18);color:#fff;font-weight:800;font-size:13.5px;flex:none}
-.bar .see{height:40px;padding:0 14px;border-radius:12px;background:#fff;color:#232883;font-weight:850;font-size:14px;flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.bar .see{height:40px;padding:0 14px;border-radius:12px;background:#fff;color:#232883;font-weight:850;font-size:14px;flex:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;text-decoration:none}
 .bar .add{height:40px;padding:0 14px;border-radius:12px;background:#16a34a;color:#fff;font-weight:850;font-size:14px;flex:none;white-space:nowrap}
 @media (max-width:560px){.bar{flex-wrap:wrap}.bar .day{flex:1 1 calc(100% - 96px)}.bar .see,.bar .add{flex:1 1 calc(50% - 28px);justify-content:center;padding:0 8px;font-size:13.5px}}
 
@@ -335,6 +335,7 @@ table.xg{border-collapse:separate;border-spacing:0;table-layout:fixed;width:max-
     <button class="add" id="bkBtn">＋ Bron qilish</button>
     <button class="see" id="allBtn">📋 Bronlarni ko‘rish</button>
     <button class="see" id="fbBtn" title="Mijozlarning avtodrom va instruktorlar haqidagi sharhlari">💬 Sharhlar</button>
+    <a class="see" id="tabloBtn" target="_blank" rel="noopener" title="Kim darsda, necha daqiqa qoldi, urilmagan cheklar — katta ekran">⏱ Jonli tablo</a>
   </div>
 </header>
 
@@ -1171,6 +1172,7 @@ $('ov').addEventListener('click', e => { if (e.target === $('ov')) closeOv(); })
 $('ovX').onclick = () => closeOv();
 $('ovDl').onclick = () => { try { downloadXlsx(S.ov && S.ov !== 'all' ? S.ov : null); } catch (err) { alert('Excel fayl tayyorlanmadi: ' + (err?.message || err)); } };
 $('allBtn').onclick = () => openOv('all');
+$('tabloBtn').href = '/tablo?k=' + encodeURIComponent(K);
 window.addEventListener('popstate', () => { if (BK.open) { closeBk(true); syncUrl(); return; } if (FV.open) { closeFv(true); return; } if (S.sv) closeSv(true); if (S.ov) closeOv(true); syncUrl(); });
 $('srchBtn').onclick = () => openSv();
 $('svX').onclick = () => closeSv();

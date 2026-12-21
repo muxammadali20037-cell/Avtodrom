@@ -1925,7 +1925,7 @@ function sideDef(){
     ['bookings/new', 'Yangi bronlar', 'bell', 'pending'], ['bookings/cancels', 'Bekor so‘rovlari', 'ban', 'cancels'], ['bookings/all', 'Barcha bronlar', 'list'],
     ['xbron', 'Excel bron', 'sheet'], ['manual', 'Qo‘lda bron', 'phone'], ['schedule', 'Instruktorlar jadvali', 'cal'], ['chat', 'Mijozlar chati', 'chat', 'chat']] });
   if (isAdmin()) G.push({ title: 'Boshqaruv', items: [
-    ['instructors', 'Instruktorlar', 'users', 'apps'], ['grafik', 'Ish grafigi', 'clock'], ['@ctllink', 'Nazorat paneli', 'eye'], ['feedback', 'Sharhlar', 'star'], ['@fbinvite', 'Sharh so‘rovi', 'chat'], ['@bosslink', 'Boshqaruv ilovasi', 'mobile'], ['@loginbg', 'Kirish sahifasi foni', 'img'], ['prices', 'Narxlar va ish vaqti', 'tag'],
+    ['instructors', 'Instruktorlar', 'users', 'apps'], ['grafik', 'Ish grafigi', 'clock'], ['@ctllink', 'Nazorat paneli', 'eye'], ['@tablolink', 'Jonli tablo', 'clock'], ['feedback', 'Sharhlar', 'star'], ['@fbinvite', 'Sharh so‘rovi', 'chat'], ['@bosslink', 'Boshqaruv ilovasi', 'mobile'], ['@loginbg', 'Kirish sahifasi foni', 'img'], ['prices', 'Narxlar va ish vaqti', 'tag'],
     ['staff', 'Xodimlar', 'key'], ['!/admin/full', 'Kengaytirilgan panel', 'ext']] });
   /* Hamma xodimga — dastur bo'yicha savol-javob (eng pastda) */
   G.push({ title: 'Yordam', items: [['yordamchi', 'AI yordamchi', 'spark']] });
@@ -2324,6 +2324,7 @@ function vHome(){
       ${tile('instructors', 'users', 'Instruktorlar', 'faol / o‘chirilgan, arizalar', { id: 'apps' })}
       ${tile('grafik', 'clock', 'Ish grafigi', 'kim qachon ishlaydi, tanaffus', { cls: 'b' })}
       ${tile('', 'eye', 'Nazorat paneli', 'hamma instruktor — bitta havola', { cls: 'o', act: 'ctllink' })}
+      ${tile('', 'clock', 'Jonli tablo', 'kim darsda, necha daqiqa qoldi — katta ekran', { cls: 'g', act: 'tablolink' })}
       ${tile('feedback', 'star', 'Sharhlar', 'kim yozdi, kim haqida, baholar', { cls: 'o' })}
       ${tile('', 'chat', 'Sharh so‘rovi', 'Mini App mijozlariga — sir saqlanadi', { cls: 'g', act: 'fbinvite' })}
       ${tile('', 'mobile', 'Boshqaruv ilovasi', 'AVTODROM BOSHQARUV — rahbar telefoni', { cls: 'b', act: 'bosslink' })}
@@ -7711,6 +7712,49 @@ ACT.ctlreset = async () => {
   const ok = await ask({ title: 'Havolani yangilaysizmi?', text: 'Eski havola darhol ishlamay qoladi. Kimga bergan bo‘lsangiz, ularga yangi havolani yuborasiz.', ok: 'Yangilash', danger: true });
   if (!ok) return ctlPaint();
   try { Object.assign(CTL, await post('/api/admin/control-link', { reset: true })); toast('Yangi havola tayyor — eskisi yopildi'); ctlPaint(); }
+  catch (e) { fail(e); }
+};
+
+/* =========================================================================
+   JONLI TABLO — /tablo?k=… : kim darsda (katta taymer), urilmagan cheklar,
+   instruktorlar holati. Faqat ko'rish, telefon va summa chiqmaydi.
+   ========================================================================= */
+const TAB = { url: '', at: null, by: null };
+function tabPaint(){
+  const share = typeof navigator.share === 'function';
+  openSheet(`<h3>⏱ Jonli tablo</h3>
+    <p class="lead">Instruktor chekni urgan zahoti vaqti boshlanadi — hammasi bitta katta ekranda, havola bilan ochiladi.</p>
+    <ul class="ctl-pts"><li>Darsdagilar: instruktor ismi, katta taymer (necha daqiqa qoldi), o‘quvchi, chek raqami</li>
+      <li>Chek qachon chiqqan, qachon urilgan, qachon tugaydi</li><li>Broni boshlangan, lekin chek urmaganlar; bugun chiqqan, hali urilmagan cheklar</li>
+      <li>Har instruktor bugun nechta chek urgani (0 — urmagan); 15 soniyada o‘zi yangilanadi</li></ul>
+    <div class="ctl-url" id="tabUrl">${esc(TAB.url)}</div>
+    <div class="btn-row"><a class="btn btn-primary" href="${esc(TAB.url)}" target="_blank" rel="noopener noreferrer">${I('eye', 18)} Ochish</a>
+      <button class="btn btn-soft" data-act="tabcopy">${I('check', 18, 2.4)} Nusxalash</button></div>
+    ${share ? `<button class="btn btn-soft" data-act="tabshare" style="margin-top:8px">Ulashish (Telegram va b.)</button>` : ''}
+    <p class="ctl-meta">Tabloda o‘quvchining ismi ko‘rinadi, telefon raqami va summa yo‘q.${TAB.at ? ` Yaratilgan: ${esc(whenText(TAB.at))}${TAB.by ? ' · ' + esc(TAB.by) : ''}.` : ''}</p>
+    ${isAdmin() ? `<button class="btn btn-danger" data-act="tabreset" style="margin-top:12px">${I('refresh', 18)} Havolani yangilash</button>
+    <p class="ctl-meta" style="margin-top:6px">Yangilasangiz eski havola darhol ishlamay qoladi.</p>` : ''}`);
+}
+ACT.tablolink = async el => {
+  closeSide();
+  busyBtn(el, true);
+  try { Object.assign(TAB, await api('/api/admin/tablo-link')); tabPaint(); }
+  catch (e) { fail(e); }
+  finally { busyBtn(el, false); }
+};
+ACT.tabcopy = async () => {
+  try { await navigator.clipboard.writeText(TAB.url); toast('Havola nusxalandi'); }
+  catch {
+    const r = document.createRange(), box = $('tabUrl');
+    if (box) { r.selectNodeContents(box); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    toast('Havolani belgilab, nusxalang', true);
+  }
+};
+ACT.tabshare = async () => { try { await navigator.share({ title: 'AVTODROM — Jonli tablo', url: TAB.url }); } catch { /* bekor qilindi */ } };
+ACT.tabreset = async () => {
+  const ok = await ask({ title: 'Havolani yangilaysizmi?', text: 'Eski havola darhol ishlamay qoladi. Kimga bergan bo‘lsangiz, ularga yangi havolani yuborasiz.', ok: 'Yangilash', danger: true });
+  if (!ok) return tabPaint();
+  try { Object.assign(TAB, await post('/api/admin/tablo-link', { reset: true })); toast('Yangi havola tayyor — eskisi yopildi'); tabPaint(); }
   catch (e) { fail(e); }
 };
 

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#0b0e1c">
+<title>AVTODROM — Jonli tablo</title>
+<style>
+:root{
+  --bg:#0b0e1c;--panel:#141831;--panel2:#1b2040;--line:#262c55;--text:#eef0ff;--muted:#8d93c2;
+  --green:#22c55e;--greenbg:rgba(34,197,94,.13);--yellow:#facc15;--yellowbg:rgba(250,204,21,.13);
+  --red:#ef4444;--redbg:rgba(239,68,68,.15);--orange:#fb923c;--orangebg:rgba(251,146,60,.14);
+  --blue:#60a5fa;--bluebg:rgba(96,165,250,.13);--r:18px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;min-height:100dvh;
+  padding:0 clamp(10px,2vw,28px) calc(24px + env(safe-area-inset-bottom))}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+.hd{position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 82%,rgba(11,14,28,0));
+  display:flex;align-items:center;gap:14px 22px;flex-wrap:wrap;padding:14px 0 16px}
+.brand b{display:block;font-size:clamp(20px,2.2vw,30px);letter-spacing:.06em}
+.brand span{color:var(--muted);font-size:13px;letter-spacing:.04em}
+.chips{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+.chip{display:flex;align-items:baseline;gap:7px;padding:7px 13px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:14px;color:var(--muted);white-space:nowrap}
+.chip b{font-size:20px;color:var(--text)}
+.chip.g b{color:var(--green)}.chip.o b{color:var(--orange)}.chip.b b{color:var(--blue)}.chip.r b{color:var(--red)}
+.clock{text-align:right;margin-left:auto}
+.clock b{display:block;font-size:clamp(30px,3.4vw,48px);line-height:1;font-weight:700}
+.clock small{color:var(--muted);font-size:13px}
+.net{display:none;color:var(--orange);font-size:12px}
+.net.on{display:block}
+section{margin-top:18px}
+h2{display:flex;align-items:center;gap:10px;font-size:clamp(17px,1.5vw,22px);margin:0 0 10px;font-weight:700}
+h2 .n{font-size:.8em;color:var(--muted);font-weight:600}
+.empty{color:var(--muted);background:var(--panel);border:1px dashed var(--line);border-radius:var(--r);padding:18px;text-align:center}
+
+/* DARSDA */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--green);border-radius:var(--r);padding:14px 16px 13px;display:flex;flex-direction:column;gap:6px}
+.card .top{display:flex;align-items:flex-start;gap:8px}
+.card .ins{font-size:clamp(19px,1.6vw,24px);font-weight:800;line-height:1.2;flex:1;min-width:0;overflow-wrap:anywhere}
+.tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:8px;background:var(--panel2);color:var(--muted);white-space:nowrap}
+.timer{font-size:clamp(52px,5.4vw,84px);font-weight:800;line-height:1;letter-spacing:-.02em;color:var(--green)}
+.tlab{font-size:14px;color:var(--muted);margin-top:-2px}
+.bar{height:7px;border-radius:9px;background:var(--panel2);overflow:hidden;margin:4px 0 2px}
+.bar i{display:block;height:100%;background:var(--green);border-radius:9px;transition:width 1s linear}
+.who{font-size:15px;overflow-wrap:anywhere}
+.who b{font-weight:700}
+.times{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:4px}
+.times span{background:var(--panel2);border-radius:10px;padding:6px 8px;font-size:12px;color:var(--muted);line-height:1.25}
+.times b{display:block;color:var(--text);font-size:17px}
+.lv-y{border-left-color:var(--yellow)}.lv-y .timer{color:var(--yellow)}.lv-y .bar i{background:var(--yellow)}
+.lv-r{border-left-color:var(--red);background:linear-gradient(var(--redbg),var(--redbg)),var(--panel)}.lv-r .timer{color:var(--red)}.lv-r .bar i{background:var(--red)}
+.lv-o{border-left-color:var(--red);background:linear-gradient(var(--redbg),var(--redbg)),var(--panel)}.lv-o .timer{color:var(--red);animation:pulse 1.4s ease-in-out infinite}.lv-o .bar i{background:var(--red)}
+@keyframes pulse{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.lv-o .timer{animation:none}.bar i{transition:none}}
+
+/* BRONI BOSHLANGAN, CHEK URILMAGAN */
+.due{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:10px}
+.dcard{background:linear-gradient(var(--orangebg),var(--orangebg)),var(--panel);border:1px solid var(--line);border-left:6px solid var(--orange);border-radius:var(--r);padding:12px 14px}
+.dcard b{font-size:19px;display:block}
+.dcard .big{font-size:26px;font-weight:800;color:var(--orange)}
+.dcard small{color:var(--muted);font-size:13px}
+
+/* URILMAGAN CHEKLAR */
+.wl{display:flex;flex-direction:column;gap:8px}
+.w{display:grid;grid-template-columns:92px minmax(0,1.3fr) minmax(0,1.3fr) 110px minmax(0,1.2fr) 54px;align-items:center;gap:10px;
+  background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.w .code{font-size:24px;font-weight:800;color:var(--blue)}
+.w .c{font-weight:700;overflow-wrap:anywhere}
+.w .i{overflow-wrap:anywhere}
+.w .i.any{color:var(--muted)}
+.w .t small,.w .wt small{display:block;color:var(--muted);font-size:12px}
+.w .t b{font-size:17px}
+.w .wt b{font-size:17px;color:var(--orange)}
+.w .wt b.ok{color:var(--text)}
+.w .rg{justify-self:end}
+.w.long{border-color:rgba(251,146,60,.55)}
+
+/* INSTRUKTORLAR */
+.il{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.ic{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.ic b{font-size:16px;overflow-wrap:anywhere}
+.ic .s{font-size:14px;font-weight:700}
+.ic .sc{font-size:13px;color:var(--muted)}
+.ic .sc.zero{color:var(--red)}
+.ic.st-lesson{border-color:rgba(34,197,94,.45)}.st-lesson .s{color:var(--green)}
+.ic.st-due{border-color:rgba(251,146,60,.6)}.st-due .s{color:var(--orange)}
+.st-free .s{color:var(--blue)}
+.st-break .s,.st-own .s,.st-before .s,.st-done .s,.st-off .s{color:var(--muted)}
+.ic.st-off,.ic.st-done{opacity:.6}
+
+.gate{max-width:520px;margin:18vh auto 0;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:26px}
+.gate b{font-size:22px;display:block;margin-bottom:8px}
+.gate p{color:var(--muted);margin:0}
+.gate a{color:var(--blue)}
+
+@media (max-width:760px){
+  .w{grid-template-columns:auto 1fr auto;grid-template-areas:"code c rg" "i i i" "t t wt"}
+  .w .code{grid-area:code}.w .c{grid-area:c}.w .rg{grid-area:rg}.w .i{grid-area:i}.w .t{grid-area:t}.w .wt{grid-area:wt;text-align:right}
+  .clock{margin-left:0}
+  .hd{position:static}
+}
+</style>
+</head>
+<body>
+<header class="hd">
+  <div class="brand"><b>AVTODROM</b><span>JONLI TABLO · instruktorlar</span></div>
+  <div class="chips" id="chips"></div>
+  <div class="clock"><b class="num" id="clk">--:--</b><small id="dt"></small><span class="net" id="net">⚠ aloqa yo‘q — qayta urinilmoqda</span></div>
+</header>
+<main id="app"><div class="empty">Yuklanmoqda…</div></main>
+
+<script>
+'use strict';
+const TZ = 'Asia/Tashkent';
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const DAYS = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
+const fHm = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+const fParts = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' });
+const hm = (iso) => iso ? fHm.format(new Date(iso)) : '—';
+const pad = (n) => String(n).padStart(2, '0');
+
+let K = '';
+try { K = new URL(location.href).searchParams.get('k') || ''; } catch { K = ''; }
+try { if (K) localStorage.setItem('tablo_k', K); else K = localStorage.getItem('tablo_k') || ''; } catch { /* saqlanmasa ham ishlaydi */ }
+
+let D = null;          // oxirgi javob
+let OFF = 0;           // server soati − telefon soati
+const now = () => Date.now() + OFF;
+
+function dur(sec) {
+  const s = Math.abs(Math.round(sec)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return h ? `${h}:${pad(m)}:${pad(x)}` : `${pad(m)}:${pad(x)}`;
+}
+function ago(ms) {
+  const m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60);
+  return h ? `${h} soat ${m % 60} daq` : `${m} daq`;
+}
+const durText = (min) => min % 60 ? `${Math.floor(min / 60) ? Math.floor(min / 60) + ' soat ' : ''}${min % 60} daq` : `${min / 60} soat`;
+const level = (left) => left < 0 ? 'lv-o' : left <= 600 ? 'lv-r' : left <= 1200 ? 'lv-y' : '';
+
+function chipsHtml(c) {
+  const chip = (cls, n, t) => `<span class="chip ${cls}"><b class="num">${n}</b>${t}</span>`;
+  return chip('g', c.lesson, 'darsda')
+    + (c.due ? chip('o', c.due, 'broni bor, chek urilmagan') : '')
+    + chip('b', c.waiting, 'urilmagan chek')
+    + chip('', c.free, 'bo‘sh')
+    + chip('', c.scans_today, 'bugun urilgan');
+}
+
+function lessonCard(l) {
+  const cat = l.category ? ` · ${esc(l.category)}` : '';
+  return `<div class="card" data-end="${esc(l.ends_at)}" data-min="${l.minutes}">
+    <div class="top"><div class="ins">${esc(l.instructor.name)}</div>${l.register ? `<span class="tag">${esc(l.register)}</span>` : ''}</div>
+    <div class="timer num">--:--</div><div class="tlab">qoldi</div>
+    <div class="bar"><i></i></div>
+    <div class="who">👤 <b>${esc(l.customer || 'O‘quvchi')}</b>${l.short ? ` · 🧾 <b class="num">${esc(l.short)}</b>` : ''} · ${esc(durText(l.minutes))}${cat}</div>
+    <div class="times num">
+      <span>Chek chiqdi<b>${hm(l.issued_at)}</b></span>
+      <span>Urildi<b>${hm(l.scanned_at)}</b></span>
+      <span>Tugaydi<b>${hm(l.ends_at)}</b></span>
+    </div>
+  </div>`;
+}
+
+function insState(i) {
+  switch (i.state) {
+    case 'lesson': return `Darsda · <span class="num" data-left="${esc(i.ends_at)}"></span>`;
+    case 'due': return `Bron ${hm(i.due?.start)} — chek urilmagan`;
+    case 'free': return `Bo‘sh${i.last_end ? ` · ${hm(i.last_end)} dan beri` : ''}${i.next ? ` · bron ${hm(i.next.start)}` : ''}`;
+    case 'break': return `Tanaffus${i.until ? ` · ${esc(i.until)} gacha` : ''}`;
+    case 'own': return `Band${i.until ? ` · ${esc(i.until)} gacha` : ''}`;
+    case 'before': return `Ish ${esc(i.at || '')} dan`;
+    case 'done': return 'Ish vaqti tugadi';
+    case 'off': return 'Dam olish kuni';
+    default: return esc(i.state);
+  }
+}
+
+function render() {
+  const d = D; if (!d) return;
+  $('chips').innerHTML = chipsHtml(d.counts);
+  const due = d.instructors.filter((i) => i.state === 'due');
+  const nowMs = now();
+  const waitRow = (w) => {
+    const since = w.issued_at ? nowMs - Date.parse(w.issued_at) : 0;
+    const future = w.start_at && Date.parse(w.start_at) > nowMs;
+    return `<div class="w ${!future && since > 3600e3 ? 'long' : ''}">
+      <span class="code num">${esc(w.short || '—')}</span>
+      <span class="c">${esc(w.customer || 'O‘quvchi')}<br><small style="color:var(--muted);font-weight:500">${esc(durText(w.minutes))}${w.category ? ' · ' + esc(w.category) : ''}</small></span>
+      <span class="i ${w.instructor ? '' : 'any'}">${w.instructor ? '🚗 ' + esc(w.instructor) : 'Istalgan instruktor'}</span>
+      <span class="t num"><small>Chek chiqdi</small><b>${hm(w.issued_at)}</b></span>
+      <span class="wt num">${future ? `<small>Bron vaqti</small><b class="ok">${hm(w.start_at)}</b>` : `<small>Kutmoqda</small><b data-since="${esc(w.issued_at)}">${ago(since)}</b>`}</span>
+      <span class="rg">${w.register ? `<span class="tag">${esc(w.register)}</span>` : ''}</span>
+    </div>`;
+  };
+  const insCard = (i) => `<div class="ic st-${esc(i.state)}"><b>${esc(i.name)}</b>
+      <span class="s">${insState(i)}</span>
+      <span class="sc ${i.scans_today ? '' : 'zero'}">${i.scans_today ? `Bugun ${i.scans_today} ta chek urdi` : 'Bugun chek urmagan'}</span></div>`;
+
+  $('app').innerHTML = `
+    <section><h2>🚗 Darsda — chek urilgan <span class="n">${d.lessons.length}</span></h2>
+      ${d.lessons.length ? `<div class="grid">${d.lessons.map(lessonCard).join('')}</div>` : '<div class="empty">Hozir hech kim darsda emas</div>'}</section>
+    ${due.length ? `<section><h2>⏳ Broni boshlangan — chek urilmagan <span class="n">${due.length}</span></h2>
+      <div class="due">${due.map((i) => `<div class="dcard"><b>${esc(i.name)}</b>
+        <span class="big num">${hm(i.due?.start)}</span> <small>bron vaqti · ${i.due?.start ? `<span data-since="${esc(i.due.start)}">${ago(nowMs - Date.parse(i.due.start))}</span> o‘tdi` : ''}</small>
+        ${i.due?.customer ? `<div><small>👤 ${esc(i.due.customer)}</small></div>` : ''}</div>`).join('')}</div></section>` : ''}
+    <section><h2>🧾 Urilmagan cheklar — bugun chiqqan <span class="n">${d.waiting.length}</span></h2>
+      ${d.waiting.length ? `<div class="wl">${d.waiting.map(waitRow).join('')}</div>` : '<div class="empty">Bugun chiqqan hamma chek urilgan</div>'}</section>
+    <section><h2>👤 Instruktorlar <span class="n">${d.instructors.length} · bugun chek urmagan: ${d.counts.no_scan}</span></h2>
+      <div class="il">${d.instructors.map(insCard).join('')}</div></section>`;
+  tick();
+}
+
+/* Har soniya: soat va taymerlar */
+function tick() {
+  const t = now();
+  const p = Object.fromEntries(fParts.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  $('clk').textContent = fHm.format(new Date(t));
+  const wd = new Date(`${p.year}-${pad(p.month)}-${pad(p.day)}T12:00:00Z`).getUTCDay();
+  $('dt').textContent = `${Number(p.day)}-${MONTHS[Number(p.month) - 1]}, ${DAYS[wd]}`;
+  document.querySelectorAll('.card[data-end]').forEach((el) => {
+    const end = Date.parse(el.dataset.end), min = Number(el.dataset.min) || 60;
+    const left = (end - t) / 1000;
+    el.className = `card ${level(left)}`;
+    el.querySelector('.timer').textContent = (left < 0 ? '+' : '') + dur(left);
+    el.querySelector('.tlab').textContent = left < 0 ? 'vaqti o‘tib ketdi' : 'qoldi';
+    const done = Math.min(1, Math.max(0, 1 - left / (min * 60)));
+    el.querySelector('.bar i').style.width = `${(done * 100).toFixed(1)}%`;
+  });
+  document.querySelectorAll('[data-left]').forEach((el) => {
+    const left = (Date.parse(el.dataset.left) - t) / 1000;
+    el.textContent = left < 0 ? `vaqti ${Math.ceil(-left / 60)} daq o‘tdi` : `${Math.ceil(left / 60)} daq qoldi`;
+  });
+  document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = ago(t - Date.parse(el.dataset.since)); });
+}
+
+async function load() {
+  try {
+    const r = await fetch(`/api/tablo${K ? `?k=${encodeURIComponent(K)}` : ''}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+    const d = await r.json().catch(() => null);
+    if (r.status === 403) {
+      try { localStorage.removeItem('tablo_k'); } catch { /* */ }
+      $('app').innerHTML = `<div class="gate"><b>Havola eskirgan yoki noto‘g‘ri</b><p>${esc(d?.error || '')}</p><p style="margin-top:10px">Admin panel → Boshqaruv → <b>Jonli tablo</b> dan yangi havolani oling yoki <a href="/admin">admin panelga kiring</a>.</p></div>`;
+      $('chips').innerHTML = ''; D = null; return;
+    }
+    if (!r.ok || !d?.ok) throw new Error(d?.error || `HTTP ${r.status}`);
+    OFF = Date.parse(d.now) - Date.now();
+    D = d; $('net').classList.remove('on');
+    render();
+  } catch {
+    $('net').classList.add('on');
+  }
+}
+
+setInterval(tick, 1000);
+setInterval(() => { if (!document.hidden) load(); }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+load();
+</script>
+</body>
+</html>

@@ -27,6 +27,7 @@ import { registerScheduleRoutes } from './schedule-routes.js';
 import { registerBookingSheetRoutes } from './booking-sheet-routes.js';
 import { registerSheetShareRoutes, handleGroupMessage } from './sheet-share.js';
 import { registerControlRoutes } from './control-view.js';
+import { registerTabloRoutes } from './tablo.js';
 import { registerFeedbackRoutes } from './feedback.js';
 import { registerBossRoutes } from './boss-dashboard.js';
 import { registerBossEditsRoutes } from './boss-edits.js';
@@ -164,6 +165,8 @@ await registerScheduleRoutes(app, guardAdmin, adminUser, audit);
 await registerBookingSheetRoutes(app, { currentStaff, guardDesk, adminUser, audit });
 await registerSheetShareRoutes(app, { currentStaff, guardDesk });
 await registerControlRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
+/* Jonli tablo — /tablo (kim darsda, necha daqiqa qoldi, urilmagan cheklar) */
+await registerTabloRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
 await registerFeedbackRoutes(app, { authenticateCustomer, guardAdmin, currentStaff });
 /* Boshliq ilovasi (iPhone) — maxfiy havola + PIN; admin havolani boshqaradi */
 await registerBossRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
