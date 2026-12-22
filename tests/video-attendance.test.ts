@@ -17,13 +17,14 @@ const GROUP = -1001234567890;
 const AZIZ = 880099, KOMILA = 880100, KASSIR = 880200;
 let mid = 100;
 
-async function video(tg: number, hm: string, extra: any = {}, from: any = {}) {
+const TGN: Record<number, any> = { [AZIZ]: { first_name: 'Aziz', last_name: 'Karimov', username: 'aziz_k' }, [KOMILA]: { first_name: 'Komila', last_name: 'Sobirova' } };
+async function video(tg: number, hm: string, extra: any = {}, from: any = {}, d = D) {
   const r = await h.app.inject({
     method: 'POST', url: '/api/telegram/instructor/webhook',
     headers: { 'x-telegram-bot-api-secret-token': 'test-webhook-secret' },
     payload: { update_id: mid, message: {
-      message_id: ++mid, date: sec(hm), chat: { id: GROUP, type: 'supergroup', title: 'Index jamoasi' },
-      from: { id: tg, first_name: 'TG', last_name: String(tg), ...from }, video_note: { duration: 12, length: 384, file_id: 'f' }, ...extra,
+      message_id: ++mid, date: sec(hm, d), chat: { id: GROUP, type: 'supergroup', title: 'Index jamoasi' },
+      from: { id: tg, first_name: 'TG', last_name: String(tg), ...(TGN[tg] || {}), ...from }, video_note: { duration: 12, length: 384, file_id: 'f' }, ...extra,
     } },
   });
   expect(r.statusCode).toBe(200);
@@ -56,7 +57,9 @@ describe('Guruhdagi dumaloq video', () => {
     const m = await video(AZIZ, '07:52');
     const rec = h.db.admin_settings.find((x: any) => x.key === `video_att:${D}`);
     expect(rec.value.items).toHaveLength(1);
-    expect(rec.value.items[0]).toMatchObject({ tg: AZIZ, name: 'Aziz Karimov', ins: 'ip-1', at: at('07:52'), chat: GROUP, title: 'Index jamoasi', msg: m });
+    expect(rec.value.items[0]).toMatchObject({ tg: AZIZ, name: 'Aziz Karimov', username: 'aziz_k', db_name: 'Aziz Karimov', ins: 'ip-1', at: at('07:52'), chat: GROUP, title: 'Index jamoasi', msg: m });
+    /* guruh eslab qolindi — hisobot shu yerga */
+    expect(h.db.admin_settings.find((x: any) => x.key === 'video_att_cfg').value.group).toEqual({ chat: GROUP, title: 'Index jamoasi' });
     const react = h.tgCalls.find((c) => c.method === 'setMessageReaction');
     expect(react?.body).toMatchObject({ chat_id: GROUP, message_id: m, reaction: [{ type: 'emoji', emoji: '👍' }] });
     /* guruhga matn yozilmaydi */
@@ -92,6 +95,7 @@ describe('Guruhdagi dumaloq video', () => {
     expect(r.body.came[0].work_start).toBe('08:00');
     expect(r.body.came[0].link).toBe(`https://t.me/c/1234567890/${m1}`);
     expect(r.body.missing.map((m: any) => m.name)).toEqual(['Bobur Aliyev']);
+    expect(r.body.unlinked.map((u: any) => u.name)).toEqual(['Dilnoza Kassir']);
     expect(r.body.off.map((m: any) => m.name)).toEqual(['Dam Oluvchi']);
     expect(r.body.groups).toEqual([{ chat: GROUP, title: 'Index jamoasi' }]);
     expect(r.body.bot).toHaveProperty('can_read_all');
@@ -117,7 +121,7 @@ describe('Kunlik xulosa', () => {
     expect(msg).toMatch(/Video davomat — 14-oktabr, chorshanba/);
     expect(msg).toMatch(/1\. Aziz Karimov — <b>07:52<\/b>/);
     expect(msg).toMatch(/Komila Sobirova — <b>08:14<\/b> ⚠️ 14 daq kech/);
-    expect(msg).toMatch(/Tashlamadi — 1[\s\S]*Bobur Aliyev — ish 08:00 dan/);
+    expect(msg).toMatch(/Tashlamadi — 1<\/b>[\s\S]*Bobur Aliyev — ish 08:00 dan/);
     expect((await runVideoAttendanceSummary(Date.parse(at('10:07')))).sent).toBe(false);   // bir marta
   });
 
@@ -125,7 +129,7 @@ describe('Kunlik xulosa', () => {
     const bad = await h.call('POST', '/api/admin/video-attendance/config', { cookie: admin, payload: { summary_at: '25:00' } });
     expect(bad.status).toBe(400);
     const ok = await h.call('POST', '/api/admin/video-attendance/config', { cookie: admin, payload: { summary_at: '09:15', enabled: false } });
-    expect(ok.body.cfg).toEqual({ summary_at: '09:15', enabled: false });
+    expect(ok.body.cfg).toMatchObject({ summary_at: '09:15', enabled: false, group_post: true });
     expect((await runVideoAttendanceSummary(Date.parse(at('11:00')))).reason).toBe('off');
   });
 
@@ -133,5 +137,75 @@ describe('Kunlik xulosa', () => {
     expect(messageLink(-1001234567890, 7)).toBe('https://t.me/c/1234567890/7');
     expect(messageLink(-4001, 7)).toBe(null);
     expect(messageLink(-4001, 7, 'indexjamoa')).toBe('https://t.me/indexjamoa/7');
+  });
+});
+
+describe('Telegram akkaunt bo‘yicha', () => {
+  it('ismi Telegram’dan; bazada ulanmagan bo‘lsa ism bo‘yicha tanib oladi; admin «bu kim» ulaydi', async () => {
+    /* Bobur bazada Telegram'siz — Telegram ismi bilan tanildi */
+    await video(990001, '08:03', {}, { first_name: 'Bobur', last_name: 'Aliyev' });
+    /* noma'lum akkaunt — admin Komila deb ulaydi */
+    await video(990002, '08:09', {}, { first_name: 'Ko‘ma', last_name: '' });
+    let r = await day();
+    const bobur = r.body.came.find((c: any) => c.name === 'Bobur Aliyev');
+    expect(bobur).toMatchObject({ ins: 'ip-3', linked_by: 'name', work_start: '08:00', late_min: 3 });
+    expect(r.body.missing.map((m: any) => m.name)).toEqual(['Aziz Karimov', 'Komila Sobirova']);
+    const m = await h.call('POST', '/api/admin/video-attendance/map', { cookie: admin, payload: { tg: 990002, ins: 'ip-2' } });
+    expect(m.status).toBe(200);
+    r = await day();
+    expect(r.body.came.find((c: any) => c.tg === 990002)).toMatchObject({ ins: 'ip-2', ins_name: 'Komila Sobirova', linked_by: 'admin' });
+    expect(r.body.missing.map((x: any) => x.name)).toEqual(['Aziz Karimov']);
+  });
+
+  it('odatda tashlaydigan (oxirgi 14 kunda) instruktor bo‘lmagan akkaunt bugun tashlamasa — «tashlamadi»', async () => {
+    await video(KASSIR, '08:05', {}, { first_name: 'Dilnoza', last_name: 'Kassir' }, '2026-10-12');
+    await video(AZIZ, '07:52');
+    const r = await day();
+    expect(r.body.missing.find((x: any) => x.name === 'Dilnoza Kassir')).toMatchObject({ kind: 'regular', work_start: null });
+  });
+});
+
+describe('Bot ko‘rmagan videolar — admin forward qiladi', () => {
+  const fwd = async (from: number, origin: any, d = sec('07:40')) => {
+    const before = h.telegram.length;
+    await h.app.inject({ method: 'POST', url: '/api/telegram/instructor/webhook', headers: { 'x-telegram-bot-api-secret-token': 'test-webhook-secret' },
+      payload: { update_id: 77, message: { message_id: ++mid, date: sec('10:15'), chat: { id: from, type: 'private' }, from: { id: from, first_name: 'Boss' },
+        forward_origin: { date: d, ...origin }, video_note: { duration: 10 } } } });
+    return h.telegram.slice(before).map((t) => t.text).join('\n');
+  };
+  it('asl muallif va asl vaqt bilan yoziladi; faqat admin akkaunt', async () => {
+    expect(await fwd(5550001, { type: 'user', sender_user: { id: AZIZ, first_name: 'Aziz', last_name: 'Karimov' } })).toMatch(/Davomatga yozildi: Aziz Karimov — 07:40 \(14-oktabr\)/);
+    expect(await fwd(5550001, { type: 'user', sender_user: { id: AZIZ, first_name: 'Aziz', last_name: 'Karimov' } })).toMatch(/Davomatga yozildi/);   // takror — bitta yozuv
+    expect(await fwd(5550001, { type: 'hidden_user', sender_user_name: 'Bobur Aliyev' }, sec('07:58'))).toMatch(/yashirin/);
+    expect(await fwd(777, { type: 'user', sender_user: { id: KOMILA, first_name: 'Komila' } })).toMatch(/faqat administrator/);
+    const r = await day();
+    expect(r.body.came.map((c: any) => [c.name, c.time, c.via, c.ins])).toEqual([['Aziz Karimov', '07:40', 'forward', 'ip-1'], ['Bobur Aliyev', '07:58', 'forward', 'ip-3']]);
+  });
+});
+
+describe('Hisobot guruhga', () => {
+  it('belgilangan soatdan keyin 20 daqiqa ichida, video bo‘lsa — guruhga bir marta; qo‘lda ham yuboriladi', async () => {
+    process.env.ADMIN_BOT_TOKEN = process.env.ADMIN_BOT_TOKEN || 'test-admin-token';
+    await video(AZIZ, '07:52');
+    const g = () => h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage');
+    await runVideoAttendanceSummary(Date.parse(at('10:03')));
+    expect(g()).toHaveLength(1);
+    expect(g()[0].text).toMatch(/Video davomat[\s\S]*Aziz Karimov — <b>07:52<\/b>/);
+    expect(g()[0].text).not.toMatch(/Guruh:/);
+    await runVideoAttendanceSummary(Date.parse(at('10:08')));
+    expect(g()).toHaveLength(1);
+    /* qo'lda */
+    const r = await h.call('POST', '/api/admin/video-attendance/send', { cookie: admin, payload: { date: D, to: 'group' } });
+    expect(r.status).toBe(200);
+    expect(g()).toHaveLength(2);
+  });
+  it('kech yoqilsa (oynadan tashqari) yoki video yo‘q kuni — avtomatik ketmaydi', async () => {
+    process.env.ADMIN_BOT_TOKEN = process.env.ADMIN_BOT_TOKEN || 'test-admin-token';
+    const g = () => h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage');
+    h.db.admin_settings.push({ key: 'video_att_cfg', value: { summary_at: '10:00', enabled: true, group_post: true, group: { chat: GROUP, title: 'Index jamoasi' } }, updated_at: at('07:00') });
+    expect((await runVideoAttendanceSummary(Date.parse(at('10:05')))).group).toMatchObject({ reason: 'no videos' });
+    await video(AZIZ, '10:20');
+    await runVideoAttendanceSummary(Date.parse(at('10:40')));
+    expect(g()).toHaveLength(0);
   });
 });

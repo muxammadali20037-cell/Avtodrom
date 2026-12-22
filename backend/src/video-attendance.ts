@@ -36,12 +36,25 @@ const q = (v: string) => encodeURIComponent(v);
 const TOKEN = () => String(process.env.INSTRUCTOR_BOT_TOKEN || '').trim();
 
 export type VaItem = {
-  tg: number; name: string; username: string | null;
+  /** Telegram akkaunt (forward «yashirin» bo'lsa 0) */
+  tg: number;
+  /** Telegram'dagi ism familiya — hisobotda shu ko'rinadi */
+  name: string; username: string | null;
+  /** bazadagi ism (telegram_id instruktorga ulangan bo'lsa) */
+  db_name?: string | null;
   ins: string | null; user: string | null;
   at: string; chat: number; title: string | null; msg: number; dur: number | null;
+  /** 'forward' — admin ertalabki videoni botga forward qilib yozdirgan */
+  via?: 'group' | 'forward';
 };
-export type VaCfg = { summary_at: string; enabled: boolean };
-const DEFAULT_CFG: VaCfg = { summary_at: '10:00', enabled: true };
+export type VaCfg = { summary_at: string; enabled: boolean; group_post: boolean; group: { chat: number; title: string | null } | null };
+const DEFAULT_CFG: VaCfg = { summary_at: '10:00', enabled: true, group_post: true, group: null };
+export const VA_MAP_KEY = 'video_att_map';
+const VA_GROUP_SENT_PREFIX = 'video_att_gsent:';
+/** Avtomatik guruhga yuborish faqat shu oraliqda (kech deploy/yoqilganda eski kun yuborilmasin) */
+const GROUP_WINDOW_MIN = 20;
+/** «Odatda tashlaydiganlar» — oxirgi necha kunda video tashlagan akkauntlar */
+const REGULAR_DAYS = 14;
 
 /* ------------------------------------------------------------------ */
 async function getSetting<T = any>(key: string): Promise<T | null> {
@@ -65,7 +78,39 @@ export async function readDay(date: string): Promise<VaItem[]> {
 export async function readCfg(): Promise<VaCfg> {
   const v = await getSetting<any>(VA_CFG_KEY).catch(() => null);
   const at = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.summary_at || '')) ? String(v.summary_at) : DEFAULT_CFG.summary_at;
-  return { summary_at: at, enabled: v?.enabled === undefined ? DEFAULT_CFG.enabled : Boolean(v.enabled) };
+  const g = v?.group && Number.isSafeInteger(Number(v.group.chat)) && Number(v.group.chat) < 0 ? { chat: Number(v.group.chat), title: v.group.title ?? null } : null;
+  return {
+    summary_at: at,
+    enabled: v?.enabled === undefined ? DEFAULT_CFG.enabled : Boolean(v.enabled),
+    group_post: v?.group_post === undefined ? DEFAULT_CFG.group_post : Boolean(v.group_post),
+    group: g,
+  };
+}
+async function saveCfg(patch: Partial<VaCfg>) {
+  const next = { ...(await readCfg()), ...patch };
+  await setSetting(VA_CFG_KEY, next);
+  return next;
+}
+/** Telegram akkaunt → instruktor (admin panelda qo'lda ulangan); 'none' — instruktor emas */
+export async function readMap(): Promise<Record<string, string>> {
+  const v = await getSetting<any>(VA_MAP_KEY).catch(() => null);
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+/* Ism bo'yicha moslash: kirill → lotin, belgilarsiz, kichik harf */
+const CYR: Record<string, string> = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'x', ц: 's', ч: 'ch', ш: 'sh', щ: 'sh', ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya', ў: 'o', қ: 'q', ғ: 'g', ҳ: 'h' };
+export function normName(v: unknown): string {
+  return String(v ?? '').toLowerCase().replace(/[а-яёўқғҳ]/g, (c) => CYR[c] ?? c)
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[ʻʼ'`‘’]/g, '')
+    .replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+const tokens = (v: unknown) => normName(v).split(' ').filter((t) => t.length >= 2);
+/** Telegram ismi bitta instruktorga aniq mos kelsa — o'sha (ism + familiya ikkalasi) */
+export function matchByName(name: string, instructors: Array<{ id: string; name: string }>): string | null {
+  const a = tokens(name);
+  if (a.length < 2) return null;
+  const hits = instructors.filter((i) => { const b = new Set(tokens(i.name)); return a.slice(0, 2).every((t) => b.has(t)); });
+  return hits.length === 1 ? String(hits[0].id) : null;
 }
 
 const hm = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms));
@@ -96,16 +141,24 @@ export async function recordVideoAttendance(message: any): Promise<{ recorded: b
   const prof = user ? await instructorProfileForUser(String(user.id), false).catch(() => null) : null;
   const item: VaItem = {
     tg: Number(from.id),
-    name: String(user?.full_name || '').trim() || tgName(from),
+    name: tgName(from),
     username: from.username ? String(from.username) : null,
+    db_name: String(user?.full_name || '').trim() || null,
     ins: prof?.id ? String(prof.id) : null,
     user: user?.id ? String(user.id) : null,
     at: new Date(atMs).toISOString(),
     chat: Number(message.chat.id), title: message.chat.title ? String(message.chat.title) : null,
     msg: Number(message.message_id) || 0,
     dur: Number(message.video_note?.duration) || null,
+    via: 'group',
   };
-  const same = (x: VaItem) => x.chat === item.chat && x.msg === item.msg;
+  /* guruh eslab qolinadi — kunlik hisobot shu yerga ketadi */
+  const cfg = await readCfg().catch(() => null);
+  if (cfg && (cfg.group?.chat !== item.chat || cfg.group?.title !== item.title)) await saveCfg({ group: { chat: item.chat, title: item.title } }).catch(() => {});
+  return saveItem(date, item, (x) => x.chat === item.chat && x.msg === item.msg);
+}
+
+async function saveItem(date: string, item: VaItem, same: (x: VaItem) => boolean) {
   let first = false;
   for (let i = 0; i < 3; i++) {
     const items = await readDay(date);
@@ -116,6 +169,43 @@ export async function recordVideoAttendance(message: any): Promise<{ recorded: b
     if (check.some(same)) return { recorded: true, first, item, date };
   }
   return { recorded: false, first: false, item, date };
+}
+
+/**
+ * ERTALABKI VIDEOLARNI TIKLASH: bot guruhda admin bo'lmagan paytdagi videolar
+ * botga yetib kelmagan. Administrator ularni guruhdan instruktor botiga
+ * (shaxsiy chat) FORWARD qiladi — asl muallif va asl vaqt bilan yoziladi.
+ * Faqat admin botga ulangan (telegram_admins) akkaunt qila oladi.
+ */
+export async function recordForwardedVideo(message: any): Promise<string | null> {
+  if (!message?.video_note || String(message?.chat?.type) !== 'private') return null;
+  const o = message.forward_origin;
+  if (!o) return '📹 Davomat guruhga tashlangan dumaloq videodan yoziladi. Videoni «Index jamoasi» guruhiga tashlang.';
+  const { adminChatIds } = await import('./admin-notify.js');
+  const admins = await adminChatIds().catch(() => [] as number[]);
+  if (!admins.includes(Number(message.from?.id))) return '⚠️ Ertalabki videolarni faqat administrator forward qilib yozdira oladi.';
+  const atMs = Number(o.date) > 0 ? Number(o.date) * 1000 : NaN;
+  if (!Number.isFinite(atMs)) return '⚠️ Videoning asl vaqti topilmadi.';
+  let tg = 0, name = '', username: string | null = null;
+  if (o.type === 'user' && o.sender_user) { tg = Number(o.sender_user.id); name = tgName(o.sender_user); username = o.sender_user.username || null; if (o.sender_user.is_bot) return null; }
+  else if (o.type === 'hidden_user' && o.sender_user_name) name = String(o.sender_user_name).trim();
+  else return '⚠️ Bu video guruh a’zosidan emas (kanal yoki bot) — yozilmadi.';
+  const date = tashkentYmdOf(atMs);
+  const user = tg ? await findUserByTelegram(tg).catch(() => null) : null;
+  const prof = user ? await instructorProfileForUser(String(user.id), false).catch(() => null) : null;
+  const cfg = await readCfg().catch(() => null);
+  const item: VaItem = {
+    tg, name: name || 'Noma’lum', username, db_name: String(user?.full_name || '').trim() || null,
+    ins: prof?.id ? String(prof.id) : null, user: user?.id ? String(user.id) : null,
+    at: new Date(atMs).toISOString(), chat: cfg?.group?.chat ?? 0, title: cfg?.group?.title ?? null, msg: 0,
+    dur: Number(message.video_note?.duration) || null, via: 'forward',
+  };
+  const key = (x: VaItem) => (x.tg ? `t${x.tg}` : `n${normName(x.name)}`);
+  const r = await saveItem(date, item, (x) => key(x) === key(item) && x.at === item.at);
+  const [, mm, dd] = date.split('-').map(Number);
+  return r.recorded
+    ? `✅ Davomatga yozildi: ${item.name} — ${hm(atMs)} (${dd}-${MONTHS[mm - 1]})${tg ? '' : '\n(akkaunti yashirin — ism bo‘yicha)'}`
+    : '⚠️ Yozilmadi — qayta forward qiling.';
 }
 
 /** Videoga 👍 — «yozildi» belgisi (guruhga ortiqcha xabar yozilmaydi) */
@@ -136,45 +226,76 @@ export function messageLink(chat: number, msg: number, username?: string | null)
 /* ------------------------------------------------------------------ */
 export async function videoAttendanceDay(date: string, nowMs = Date.now()) {
   const { controlData } = await import('./control-view.js');
-  const [items, cd] = await Promise.all([readDay(date), controlData(date, nowMs)]);
+  const past = Array.from({ length: REGULAR_DAYS }, (_, i) => {
+    const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - i - 1); return d.toISOString().slice(0, 10);
+  });
+  const [items, cd, map, prevRows] = await Promise.all([
+    readDay(date), controlData(date, nowMs), readMap(),
+    supabaseRest<any[]>('admin_settings', { query: `?key=in.(${past.map((d) => q(VA_PREFIX + d)).join(',')})&select=key,value` }).catch(() => []),
+  ]);
   const ins = (cd.instructors || []).filter((i: any) => i.active);
   const insById = new Map(ins.map((i: any) => [String(i.id), i]));
+  const insList = ins.map((i: any) => ({ id: String(i.id), name: String(i.name || '') }));
   const workStart = (i: any): string | null => (i?.day?.open?.[0]?.[0] ? String(i.day.open[0][0]) : null);
   const minOf = (s: string) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
 
+  /* Akkaunt → instruktor: bazadagi telegram_id, admin ulagan, yoki ism aniq mos */
+  const resolve = (x: VaItem): { ins: string | null; by: 'telegram' | 'admin' | 'name' | null } => {
+    const m = x.tg ? map[String(x.tg)] : map[`n:${normName(x.name)}`];
+    if (m === 'none') return { ins: null, by: 'admin' };
+    if (m && insById.has(m)) return { ins: m, by: 'admin' };
+    if (x.ins && insById.has(x.ins)) return { ins: x.ins, by: 'telegram' };
+    const n = matchByName(x.name, insList) || (x.db_name ? matchByName(x.db_name, insList) : null);
+    return n ? { ins: n, by: 'name' } : { ins: null, by: null };
+  };
+  const acc = (x: VaItem) => (x.tg ? `tg:${x.tg}` : `nm:${normName(x.name)}`);
+
   /* kishi bo'yicha: birinchi video — davomat vaqti */
-  const byPerson = new Map<string, { key: string; items: VaItem[] }>();
+  const byPerson = new Map<string, { key: string; ins: string | null; by: string | null; items: VaItem[] }>();
   for (const x of items) {
-    const key = x.ins ? `ins:${x.ins}` : `tg:${x.tg}`;
-    const p = byPerson.get(key) || { key, items: [] };
+    const r = resolve(x);
+    const key = r.ins ? `ins:${r.ins}` : acc(x);
+    const p = byPerson.get(key) || { key, ins: r.ins, by: r.by, items: [] };
     p.items.push(x); byPerson.set(key, p);
   }
   const came = [...byPerson.values()].map((p) => {
     const f = p.items[0];
-    const i = f.ins ? insById.get(f.ins) : null;
+    const i = p.ins ? insById.get(p.ins) : null;
     const start = i ? workStart(i) : null;
     const t = hm(Date.parse(f.at));
     const late = start ? minOf(t) - minOf(start) : null;
     return {
-      key: p.key, name: (i?.name as string) || f.name, instructor: Boolean(f.ins), ins: f.ins,
+      key: p.key, name: f.name, username: f.username, tg: f.tg || null,
+      ins: p.ins, ins_name: (i?.name as string) || null, linked_by: p.by, instructor: Boolean(p.ins),
       at: f.at, time: t, work_start: start, late_min: late !== null && late > 0 ? late : 0,
-      videos: p.items.length, title: f.title,
+      videos: p.items.length, title: f.title, via: f.via || 'group',
       link: messageLink(f.chat, f.msg),
     };
   }).sort((a, b) => a.at.localeCompare(b.at));
 
-  const cameIns = new Set(came.map((c) => c.ins).filter(Boolean));
+  /* Kutilganlar: bugun ishlaydigan instruktorlar + oxirgi 14 kunda video tashlagan akkauntlar */
+  const cameKeys = new Set(came.map((c) => c.key));
   const missing: any[] = [], off: any[] = [];
   for (const i of ins) {
-    if (cameIns.has(String(i.id))) continue;
+    const key = `ins:${i.id}`;
+    if (cameKeys.has(key)) continue;
     const start = workStart(i);
-    if (i.day?.off || !start) off.push({ ins: String(i.id), name: i.name });
-    else missing.push({ ins: String(i.id), name: i.name, work_start: start });
+    if (i.day?.off || !start) off.push({ key, ins: String(i.id), name: i.name });
+    else missing.push({ key, ins: String(i.id), name: i.name, work_start: start, kind: 'instructor' });
   }
-  missing.sort((a, b) => a.work_start.localeCompare(b.work_start) || String(a.name).localeCompare(String(b.name), 'uz'));
+  const regular = new Map<string, VaItem>();
+  for (const row of prevRows || []) for (const x of itemsOf(row?.value)) regular.set(acc(x), x);
+  for (const [k, x] of regular) {
+    const r = resolve(x);
+    if (r.ins || cameKeys.has(k)) continue;                       // instruktor — yuqorida hisoblangan
+    missing.push({ key: k, ins: null, name: x.name, username: x.username, work_start: null, kind: 'regular' });
+  }
+  missing.sort((a, b) => String(a.work_start || '99').localeCompare(String(b.work_start || '99')) || String(a.name).localeCompare(String(b.name), 'uz'));
   off.sort((a, b) => String(a.name).localeCompare(String(b.name), 'uz'));
-  const groups = [...new Map(items.map((x) => [x.chat, { chat: x.chat, title: x.title }])).values()];
-  return { date, came, missing, off, groups, total_videos: items.length };
+  const groups = [...new Map(items.filter((x) => x.chat).map((x) => [x.chat, { chat: x.chat, title: x.title }])).values()];
+  /* ulanmagan akkauntlar — admin panelda «bu kim?» */
+  const unlinked = came.filter((c) => !c.ins && c.linked_by !== 'admin').map((c) => ({ key: c.key, tg: c.tg, name: c.name }));
+  return { date, came, missing, off, groups, unlinked, instructors: insList, total_videos: items.length };
 }
 
 /* ------------------------------------------------------------------ */
@@ -212,14 +333,36 @@ export function summaryText(day: Awaited<ReturnType<typeof videoAttendanceDay>>,
   const L: string[] = [`📹 <b>Video davomat — ${escH(dayTitleUz(day.date))}</b> · ${escH(asOf)} holati`];
   if (day.groups.length) L.push(`Guruh: ${day.groups.map((g) => `«${escH(g.title || g.chat)}»`).join(', ')}`);
   L.push('', `✅ <b>Tashladi — ${day.came.length}</b>`);
-  day.came.forEach((c, n) => L.push(`${n + 1}. ${escH(c.name)} — <b>${c.time}</b>${c.late_min ? ` ⚠️ ${c.late_min} daq kech (ish ${c.work_start} dan)` : ''}${c.instructor ? '' : ' · instruktor emas'}`));
+  day.came.forEach((c, n) => L.push(`${n + 1}. ${escH(c.name)}${c.ins_name && normName(c.ins_name) !== normName(c.name) ? ` (${escH(c.ins_name)})` : ''} — <b>${c.time}</b>${c.late_min ? ` ⚠️ ${c.late_min} daq kech (ish ${c.work_start} dan)` : ''}`));
   if (!day.came.length) L.push('— hali hech kim tashlamagan');
   if (day.missing.length) {
-    L.push('', `❌ <b>Tashlamadi — ${day.missing.length}</b> (bugun ishlaydi)`);
-    for (const m of day.missing) L.push(`• ${escH(m.name)} — ish ${m.work_start} dan`);
+    L.push('', `❌ <b>Tashlamadi — ${day.missing.length}</b>`);
+    for (const m of day.missing) L.push(`• ${escH(m.name)}${m.work_start ? ` — ish ${m.work_start} dan` : ''}`);
   }
   if (day.off.length) L.push('', `🏖 Dam olishda: ${day.off.length}`);
   return L.join('\n');
+}
+
+/** Hisobotni guruh(lar)ga — instruktor boti orqali (bot o'sha guruhda) */
+export async function postGroupReport(date: string, nowMs = Date.now(), day?: Awaited<ReturnType<typeof videoAttendanceDay>>) {
+  const token = TOKEN();
+  if (!token) return { sent: 0, chats: 0, error: 'INSTRUCTOR_BOT_TOKEN yo‘q' };
+  const d = day || await videoAttendanceDay(date, nowMs);
+  const cfg = await readCfg();
+  const chats = d.groups.length ? d.groups.map((g) => g.chat) : cfg.group ? [cfg.group.chat] : [];
+  if (!chats.length) return { sent: 0, chats: 0, error: 'Guruh hali ma’lum emas — guruhga bitta dumaloq video tashlansin' };
+  const text = summaryText({ ...d, groups: [] }, hm(nowMs));
+  let sent = 0; const errors: string[] = [];
+  for (const chat of chats) {
+    try { await telegramApi(token, 'sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }); sent++; }
+    catch (e: any) { errors.push(String(e?.message || e)); }
+  }
+  return { sent, chats: chats.length, errors };
+}
+export async function postAdminReport(date: string, nowMs = Date.now(), day?: Awaited<ReturnType<typeof videoAttendanceDay>>) {
+  const d = day || await videoAttendanceDay(date, nowMs);
+  const { notifyAdmins } = await import('./admin-notify.js');
+  return notifyAdmins(summaryText(d, hm(nowMs)), { html: true, kind: 'video_att', open: 'vdavomat', button: '📹 Davomatni ochish' });
 }
 
 /** Belgilangan soatdan keyin, kuniga bir marta (cron har 5 daqiqada chaqiradi) */
@@ -227,14 +370,29 @@ export async function runVideoAttendanceSummary(nowMs = Date.now()) {
   const cfg = await readCfg();
   if (!cfg.enabled) return { sent: false, reason: 'off' };
   const date = tashkentYmdOf(nowMs);
-  if (hm(nowMs) < cfg.summary_at) return { sent: false, reason: 'early' };
-  if (await getSetting(VA_SENT_PREFIX + date).catch(() => null)) return { sent: false, reason: 'done' };
-  /* avval belgi — ikki cron bir vaqtda kelsa ham ikki marta ketmasin */
-  await setSetting(VA_SENT_PREFIX + date, { at: new Date(nowMs).toISOString() });
-  const day = await videoAttendanceDay(date, nowMs);
-  const { notifyAdmins } = await import('./admin-notify.js');
-  const r = await notifyAdmins(summaryText(day, hm(nowMs)), { html: true, kind: 'video_att', open: 'vdavomat', button: '📹 Davomatni ochish' });
-  return { ...r, delivered: r.sent, sent: true };
+  const now = hm(nowMs);
+  if (now < cfg.summary_at) return { sent: false, reason: 'early' };
+  const out: any = { sent: false };
+  let day: Awaited<ReturnType<typeof videoAttendanceDay>> | null = null;
+  if (!(await getSetting(VA_SENT_PREFIX + date).catch(() => null))) {
+    /* avval belgi — ikki cron bir vaqtda kelsa ham ikki marta ketmasin */
+    await setSetting(VA_SENT_PREFIX + date, { at: new Date(nowMs).toISOString() });
+    day = await videoAttendanceDay(date, nowMs);
+    const r = await postAdminReport(date, nowMs, day);
+    Object.assign(out, { ...r, delivered: r.sent, sent: true });
+  } else out.reason = 'done';
+  /* Guruhga: faqat belgilangan soatdan keyingi 20 daqiqa ichida (kechroq yoqilsa — qo'lda yuboriladi)
+     va kamida bitta video bo'lsa (bot ko'rmagan kunda «hech kim tashlamadi» deb chiqmasin) */
+  const [sh, sm] = cfg.summary_at.split(':').map(Number), [nh, nm] = now.split(':').map(Number);
+  const inWindow = (nh * 60 + nm) - (sh * 60 + sm) <= GROUP_WINDOW_MIN;
+  if (cfg.group_post && inWindow && !(await getSetting(VA_GROUP_SENT_PREFIX + date).catch(() => null))) {
+    day = day || await videoAttendanceDay(date, nowMs);
+    if (day.total_videos) {
+      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date(nowMs).toISOString() });
+      out.group = await postGroupReport(date, nowMs, day);
+    } else out.group = { sent: 0, reason: 'no videos' };
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,9 +417,45 @@ export async function registerVideoAttendanceRoutes(app: FastifyInstance, deps: 
       const at = String(req.body?.summary_at ?? '');
       if (at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) return reply.code(400).send({ ok: false, error: 'Vaqt HH:MM bo‘lsin, masalan 10:00' });
       const cur = await readCfg();
-      const next: VaCfg = { summary_at: at || cur.summary_at, enabled: req.body?.enabled === undefined ? cur.enabled : Boolean(req.body.enabled) };
-      await setSetting(VA_CFG_KEY, next);
+      const next = await saveCfg({
+        summary_at: at || cur.summary_at,
+        enabled: req.body?.enabled === undefined ? cur.enabled : Boolean(req.body.enabled),
+        group_post: req.body?.group_post === undefined ? cur.group_post : Boolean(req.body.group_post),
+      });
       return { ok: true, cfg: next };
+    } catch (e: any) {
+      return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'Saqlanmadi' });
+    }
+  });
+  /* Hozir yuborish: guruhga yoki admin botga */
+  app.post('/api/admin/video-attendance/send', async (req: any, reply: any) => {
+    try {
+      await deps.guardAdmin(req);
+      const d = String(req.body?.date || '');
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : tashkentYmdOf(Date.now());
+      const to = String(req.body?.to || 'group');
+      if (to === 'admins') { const r = await postAdminReport(date); return { ok: true, to, ...r }; }
+      const r = await postGroupReport(date);
+      if (!r.sent) return reply.code(409).send({ ok: false, error: r.error || (r as any).errors?.[0] || 'Guruhga yuborilmadi' });
+      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date().toISOString(), manual: true });
+      return { ok: true, to, ...r };
+    } catch (e: any) {
+      return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'Yuborilmadi' });
+    }
+  });
+  /* Telegram akkauntni instruktorga ulash (yoki «instruktor emas») */
+  app.post('/api/admin/video-attendance/map', async (req: any, reply: any) => {
+    try {
+      await deps.guardAdmin(req);
+      const tg = Number(req.body?.tg) || 0;
+      const nm = String(req.body?.name || '');
+      const key = tg ? String(tg) : nm ? `n:${normName(nm)}` : '';
+      if (!key) return reply.code(400).send({ ok: false, error: 'Akkaunt ko‘rsatilmagan' });
+      const ins = req.body?.ins === null || req.body?.ins === '' ? null : String(req.body?.ins);
+      const map = await readMap();
+      if (ins === null) delete map[key]; else map[key] = ins;
+      await setSetting(VA_MAP_KEY, map);
+      return { ok: true, map: { [key]: map[key] ?? null } };
     } catch (e: any) {
       return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'Saqlanmadi' });
     }

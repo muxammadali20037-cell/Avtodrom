@@ -1200,6 +1200,7 @@ button.row,a.row,button.tr,.side-item,.icon-btn{transition:background .15s var(-
 .va-miss{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid #f3c7c7;background:#fdf3f3;border-radius:12px;margin-bottom:6px}
 .va-miss small{color:var(--muted)}
 .va-cfg{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.va-map{height:36px;border:1px solid var(--line);border-radius:10px;padding:0 8px;font:inherit;max-width:100%;background:var(--card)}
 .va-cfg input[type=time]{height:40px;border:1px solid var(--line);border-radius:12px;padding:0 10px;font:inherit}
 </style>
 </head>
@@ -7974,7 +7975,7 @@ function vaBotNote(b){
 function vaPaint(){
   const d = VA.d; if (!d || !$('vaTop')) return;
   const isToday = d.date === d.today;
-  const cfg = d.cfg || { summary_at: '10:00', enabled: true };
+  const cfg = d.cfg || { summary_at: '10:00', enabled: true, group_post: true };
   $('vaTop').innerHTML = `
     <div class="va-bar">
       <button class="btn btn-soft" data-act="vaday" data-n="-1" style="width:auto;padding:0 14px">‹</button>
@@ -7986,26 +7987,42 @@ function vaPaint(){
     ${vaBotNote(d.bot)}
     <div class="kpis" style="margin-top:12px">
       <div class="kpi"><span>Tashladi</span><b>${nf(d.came.length)}</b><small>${nf(d.came.filter(c => c.late_min).length)} tasi kech</small></div>
-      <div class="kpi"><span>Tashlamadi</span><b>${nf(d.missing.length)}</b><small>bugun ishlaydigan instruktor</small></div>
+      <div class="kpi"><span>Tashlamadi</span><b>${nf(d.missing.length)}</b><small>ishlaydigan va odatda tashlaydiganlar</small></div>
       <div class="kpi"><span>Dam olishda</span><b>${nf(d.off.length)}</b><small>grafik bo‘yicha</small></div>
-      <div class="kpi"><span>Videolar</span><b>${nf(d.total_videos)}</b><small>${d.groups.length ? esc(d.groups.map(g => g.title || g.chat).join(', ')) : 'guruh'}</small></div></div>`;
-  const came = d.came.map(c => `<div class="va-row"><span class="t">${esc(c.time)}</span>
-      <span class="n"><b>${esc(c.name)}</b><small>${c.instructor ? (c.work_start ? `ish ${esc(c.work_start)} dan` : 'instruktor') : 'instruktor emas'}${c.videos > 1 ? ` · ${c.videos} ta video` : ''}</small></span>
+      <div class="kpi"><span>Videolar</span><b>${nf(d.total_videos)}</b><small>${d.groups.length ? esc(d.groups.map(g => g.title || g.chat).join(', ')) : 'guruh'}</small></div></div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-primary" data-act="vasend" data-to="group">📣 Hisobotni guruhga yuborish</button>
+      <button class="btn btn-soft" data-act="vasend" data-to="admins">Admin botga yuborish</button></div>`;
+  const insOpts = (d.instructors || []).map(i => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join('');
+  const came = d.came.map(c => {
+    const who = c.ins_name && c.ins_name.toLowerCase() !== String(c.name).toLowerCase() ? ` · ${esc(c.ins_name)}` : '';
+    const link = !c.ins ? `<select class="va-map" data-tg="${esc(c.tg || '')}" data-name="${esc(c.name)}" aria-label="Bu kim"><option value="">Bu kim? — instruktorni tanlang</option>${insOpts}<option value="none">Instruktor emas</option></select>`
+      : c.linked_by === 'name' ? `<small style="color:var(--muted)">ism bo‘yicha tanildi</small>` : '';
+    return `<div class="va-row"><span class="t">${esc(c.time)}</span>
+      <span class="n"><b>${esc(c.name)}</b><small>${c.username ? '@' + esc(c.username) : 'Telegram'}${who}${c.instructor ? (c.work_start ? ` · ish ${esc(c.work_start)} dan` : '') : ''}${c.videos > 1 ? ` · ${c.videos} ta video` : ''}${c.via === 'forward' ? ' · forward orqali' : ''}</small>${link ? `<div style="margin-top:6px">${link}</div>` : ''}</span>
       <span class="r">${c.late_min ? `<span class="va-late">${nf(c.late_min)} daq kech</span>` : c.work_start ? '<span class="va-ok">vaqtida</span>' : ''}
-        ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">▶ videoni ochish</a>` : ''}</span></div>`).join('');
+        ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">▶ videoni ochish</a>` : ''}</span></div>`;
+  }).join('');
   $('vaL').innerHTML = `
     <div class="sec"><div class="sec-h"><h2>✅ Tashladi — ${nf(d.came.length)}</h2></div>
       ${came || emptyHtml('play', 'Hali hech kim tashlamagan', isToday ? 'Guruhga dumaloq video tashlanishi bilan shu yerda vaqti chiqadi.' : 'Bu kuni dumaloq video yozilmagan.')}</div>
     ${d.missing.length ? `<div class="sec" style="margin-top:14px"><div class="sec-h"><h2>❌ Tashlamadi — ${nf(d.missing.length)}</h2></div>
-      ${d.missing.map(m => `<div class="va-miss"><b>${esc(m.name)}</b><small>ish ${esc(m.work_start)} dan</small></div>`).join('')}</div>` : ''}
+      ${d.missing.map(m => `<div class="va-miss"><b>${esc(m.name)}</b><small>${m.work_start ? `ish ${esc(m.work_start)} dan` : 'odatda tashlaydi'}</small></div>`).join('')}</div>` : ''}
     ${d.off.length ? `<div class="sec" style="margin-top:14px"><div class="sec-h"><h2>🏖 Dam olishda — ${nf(d.off.length)}</h2></div>
       <div class="chips">${d.off.map(o => `<span class="chip">${esc(o.name)}</span>`).join('')}</div></div>` : ''}
-    <div class="sec" style="margin-top:18px"><div class="sec-h"><h2>Kunlik xulosa — admin botga</h2></div>
-      <div class="va-cfg"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaOn" ${cfg.enabled ? 'checked' : ''}> Har kuni yuborilsin, soat</label>
+    <div class="note" style="margin-top:14px;font-size:13px"><b>Bot ko‘rmagan videolar</b> (masalan, bot admin qilinishidan oldingi ertalabki): guruhdan o‘sha videolarni belgilab, <b>instruktor botiga forward</b> qiling (shaxsiy chat). Bot har biriga «✅ Davomatga yozildi: Ism — 07:52» deb javob beradi — asl muallif va asl vaqt bilan. Faqat admin bot ulangan akkaunt qila oladi.</div>
+    <div class="sec" style="margin-top:18px"><div class="sec-h"><h2>Har kungi hisobot</h2></div>
+      <div class="va-cfg"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaOn" ${cfg.enabled ? 'checked' : ''}> Har kuni, soat</label>
         <input type="time" id="vaAt" value="${esc(cfg.summary_at)}">
+        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaGrp" ${cfg.group_post ? 'checked' : ''}> guruhga ham${cfg.group?.title ? ` («${esc(cfg.group.title)}»)` : ''}</label>
         <button class="btn btn-primary" data-act="vacfg" style="width:auto;padding:0 18px">Saqlash</button></div>
-      <p class="ctl-meta">Admin botda «📹 Video davomat» turi yoqilgan chatlarga ketadi (Boshqaruv → Narxlar va ish vaqti → «Admin bot» → xabar turlari). Unda kim tashlagani, soati, kim kech qolgani va kim tashlamagani bo‘ladi.</p></div>`;
+      <p class="ctl-meta">Hisobot admin botga («📹 Video davomat» turi yoqilgan chatlarga — Boshqaruv → Narxlar va ish vaqti → «Admin bot» → xabar turlari) va belgilansa guruhga ketadi. Guruhga faqat o‘sha kuni kamida bitta video yozilgan bo‘lsa ketadi.</p></div>`;
   const inp = $('vaDate'); if (inp) inp.onchange = () => { if (inp.value) { VA.date = inp.value; vaLoad(); } };
+  document.querySelectorAll('.va-map').forEach(sel => sel.onchange = async () => {
+    if (!sel.value) return;
+    try { await post('/api/admin/video-attendance/map', { tg: Number(sel.dataset.tg) || 0, name: sel.dataset.name, ins: sel.value }); toast(sel.value === 'none' ? 'Belgilandi: instruktor emas' : 'Ulandi — endi har kuni shu instruktor sifatida hisoblanadi'); vaLoad(); }
+    catch (e) { fail(e); }
+  });
 }
 function dayTitleUz(ymd){
   const M = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
@@ -8019,10 +8036,19 @@ ACT.vaday = el => {
   if (VA.date > VA.d.today) VA.date = VA.d.today;
   vaLoad();
 };
+ACT.vasend = async el => {
+  const to = el.dataset.to;
+  const ok = await ask({ title: to === 'group' ? 'Hisobot guruhga yuborilsinmi?' : 'Admin botga yuborilsinmi?', text: `${dayTitleUz(VA.date)} — hozirgi holat bilan: kim tashladi, kim tashlamadi.`, ok: 'Yuborish' });
+  if (!ok) return;
+  busyBtn(el, true);
+  try { const r = await post('/api/admin/video-attendance/send', { date: VA.date, to }); toast(to === 'group' ? 'Guruhga yuborildi' : `Admin botga yuborildi (${r.sent || 0} ta chat)`); }
+  catch (e) { fail(e); }
+  finally { busyBtn(el, false); }
+};
 ACT.vacfg = async el => {
   busyBtn(el, true);
   try {
-    const r = await post('/api/admin/video-attendance/config', { enabled: $('vaOn').checked, summary_at: $('vaAt').value });
+    const r = await post('/api/admin/video-attendance/config', { enabled: $('vaOn').checked, summary_at: $('vaAt').value, group_post: $('vaGrp').checked });
     if (VA.d) VA.d.cfg = r.cfg;
     toast(r.cfg.enabled ? `Har kuni ${r.cfg.summary_at} da admin botga yuboriladi` : 'Kunlik xulosa o‘chirildi');
   } catch (e) { fail(e); }

@@ -258,6 +258,11 @@ async function webhookDiagnostic(token: string, role: string, expectedUrl: strin
       /* guruhdagi oddiy xabarlarni (dumaloq video davomati) ko'ra oladimi */
       const me = await telegramApi<any>(token, 'getMe', {}).catch(() => null);
       if (me) out.bot.can_read_all_group_messages = Boolean(me.can_read_all_group_messages);
+      try {
+        const { readDay } = await import('./video-attendance.js');
+        const { tashkentYmdOf } = await import('./instructor-schedule.js');
+        out.bot.video_today = (await readDay(tashkentYmdOf(Date.now()))).length;
+      } catch { /* ixtiyoriy */ }
     }
     return out;
   } catch (error: any) { return { configured: true, role, expected_url: expectedUrl, error: String(error?.message || error) }; }
@@ -337,6 +342,14 @@ app.post('/api/telegram/instructor/webhook', async (request, reply) => {
       const answer = await handleGroupMessage({ id: chatId, title: message?.chat?.title, type: message?.chat?.type }, text);
       if (answer) await telegramApi(INSTRUCTOR_BOT_TOKEN, 'sendMessage', { chat_id: chatId, text: answer }).catch(() => {});
     } catch (e) { request.log.error({ err: e }, 'group link failed'); }
+  }
+  /* SHAXSIY CHAT: administrator ertalabki dumaloq videolarni guruhdan forward qilsa — davomatga (asl muallif, asl vaqt) */
+  else if (Number.isSafeInteger(chatId) && chatId > 0 && message?.video_note && Number(message?.from?.id) === chatId) {
+    try {
+      const { recordForwardedVideo } = await import('./video-attendance.js');
+      const answer = await recordForwardedVideo(message);
+      if (answer) await telegramApi(INSTRUCTOR_BOT_TOKEN, 'sendMessage', { chat_id: chatId, text: answer, reply_to_message_id: message.message_id }).catch(() => {});
+    } catch (e) { request.log.error({ err: e }, 'forwarded video attendance failed'); }
   }
   else if (Number.isSafeInteger(chatId) && chatId > 0 && text && Number(message?.from?.id) === chatId) {
     const t0 = Date.now(), replies: string[] = [];
