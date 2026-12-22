@@ -59,8 +59,8 @@ beforeEach(async () => {
 describe('Xabar turlari — har bir akkaunt uchun', () => {
   it('standart: yozuv yo‘q — hamma xabar hammaga (avvalgidek)', async () => {
     const r = await h.call('GET', '/api/admin/telegram-admins', { cookie: admin });
-    expect(r.body.kinds.map((k: any) => k.key)).toEqual(['booking_new', 'booking_closed', 'cancel_request', 'support', 'price_ok']);
-    expect(r.body.chats.every((c: any) => c.notify.length === 5)).toBe(true);
+    expect(r.body.kinds.map((k: any) => k.key)).toEqual(['booking_new', 'booking_closed', 'cancel_request', 'support', 'price_ok', 'video_att']);
+    expect(r.body.chats.every((c: any) => c.notify.length === 6)).toBe(true);
     expect(await book()).toBe(201);
     expect(to(MANAGER)).toHaveLength(1);
     expect(to(BOSS)).toHaveLength(1);

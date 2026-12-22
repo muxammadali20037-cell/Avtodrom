@@ -1188,6 +1188,19 @@ button.row,a.row,button.tr,.side-item,.icon-btn{transition:background .15s var(-
 .card,.list,.side-card{transition:box-shadow .2s var(--ease)}
 @media (hover:hover) and (pointer:fine){.card:hover,.list:hover,.side-card:hover{box-shadow:var(--sh-md),0 6px 20px rgba(16,20,48,.06)}}
 @media (prefers-reduced-motion:reduce){.side-item,.side-item svg,.reg-sw button,.card,.list,.side-card{transition:none}}
+.va-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.va-bar input{height:40px;border:1px solid var(--line);border-radius:12px;padding:0 10px;font:inherit;background:var(--card)}
+.va-row{display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:8px}
+.va-row .t{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.va-row .n b{display:block;overflow-wrap:anywhere}.va-row .n small{color:var(--muted);font-size:12.5px}
+.va-row .r{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.va-ok{font-size:12px;font-weight:700;padding:3px 8px;border-radius:8px;background:#e7f6ee;color:#0d7a4a;white-space:nowrap}
+.va-late{font-size:12px;font-weight:700;padding:3px 8px;border-radius:8px;background:#fff6d9;color:#8a6500;white-space:nowrap}
+.va-row a{font-size:12.5px;font-weight:700;color:var(--brand,#2E3192)}
+.va-miss{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid #f3c7c7;background:#fdf3f3;border-radius:12px;margin-bottom:6px}
+.va-miss small{color:var(--muted)}
+.va-cfg{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.va-cfg input[type=time]{height:40px;border:1px solid var(--line);border-radius:12px;padding:0 10px;font:inherit}
 </style>
 </head>
 <body>
@@ -1828,6 +1841,7 @@ const ROUTES = {
   prices:      { t: 'Narxlar va ish vaqti', roles: ['admin'], render: () => vPrices() },
   staff:       { t: 'Xodimlar', roles: ['admin'], render: () => vStaff(), live: () => loadStaff(true) },
   feedback:    { t: 'Sharhlar', roles: ['admin'], render: () => vFeedback(), live: () => fbLoad(true) },
+  vdavomat:    { t: 'Video davomat', roles: ['admin'], render: () => vVdav(), live: () => vaLoad(true) },
   yordamchi:   { t: 'AI yordamchi', roles: ALL, render: () => vYordam() },
 };
 function go(r){ const h = '#/' + r; if (location.hash === h) render(); else location.hash = h; }
@@ -1925,7 +1939,7 @@ function sideDef(){
     ['bookings/new', 'Yangi bronlar', 'bell', 'pending'], ['bookings/cancels', 'Bekor so‘rovlari', 'ban', 'cancels'], ['bookings/all', 'Barcha bronlar', 'list'],
     ['xbron', 'Excel bron', 'sheet'], ['manual', 'Qo‘lda bron', 'phone'], ['schedule', 'Instruktorlar jadvali', 'cal'], ['chat', 'Mijozlar chati', 'chat', 'chat']] });
   if (isAdmin()) G.push({ title: 'Boshqaruv', items: [
-    ['instructors', 'Instruktorlar', 'users', 'apps'], ['grafik', 'Ish grafigi', 'clock'], ['@ctllink', 'Nazorat paneli', 'eye'], ['@tablolink', 'Jonli tablo', 'clock'], ['feedback', 'Sharhlar', 'star'], ['@fbinvite', 'Sharh so‘rovi', 'chat'], ['@bosslink', 'Boshqaruv ilovasi', 'mobile'], ['@loginbg', 'Kirish sahifasi foni', 'img'], ['prices', 'Narxlar va ish vaqti', 'tag'],
+    ['instructors', 'Instruktorlar', 'users', 'apps'], ['grafik', 'Ish grafigi', 'clock'], ['@ctllink', 'Nazorat paneli', 'eye'], ['@tablolink', 'Jonli tablo', 'clock'], ['vdavomat', 'Video davomat', 'play'], ['feedback', 'Sharhlar', 'star'], ['@fbinvite', 'Sharh so‘rovi', 'chat'], ['@bosslink', 'Boshqaruv ilovasi', 'mobile'], ['@loginbg', 'Kirish sahifasi foni', 'img'], ['prices', 'Narxlar va ish vaqti', 'tag'],
     ['staff', 'Xodimlar', 'key'], ['!/admin/full', 'Kengaytirilgan panel', 'ext']] });
   /* Hamma xodimga — dastur bo'yicha savol-javob (eng pastda) */
   G.push({ title: 'Yordam', items: [['yordamchi', 'AI yordamchi', 'spark']] });
@@ -2325,6 +2339,7 @@ function vHome(){
       ${tile('grafik', 'clock', 'Ish grafigi', 'kim qachon ishlaydi, tanaffus', { cls: 'b' })}
       ${tile('', 'eye', 'Nazorat paneli', 'hamma instruktor — bitta havola', { cls: 'o', act: 'ctllink' })}
       ${tile('', 'clock', 'Jonli tablo', 'kim darsda, necha daqiqa qoldi — katta ekran', { cls: 'g', act: 'tablolink' })}
+      ${tile('vdavomat', 'play', 'Video davomat', 'guruhga dumaloq video — kim, soat nechada', { cls: 'b' })}
       ${tile('feedback', 'star', 'Sharhlar', 'kim yozdi, kim haqida, baholar', { cls: 'o' })}
       ${tile('', 'chat', 'Sharh so‘rovi', 'Mini App mijozlariga — sir saqlanadi', { cls: 'g', act: 'fbinvite' })}
       ${tile('', 'mobile', 'Boshqaruv ilovasi', 'AVTODROM BOSHQARUV — rahbar telefoni', { cls: 'b', act: 'bosslink' })}
@@ -7926,6 +7941,93 @@ function fbPaint(){
   }).join('') : emptyHtml('star', 'Hali sharh yo‘q', FBV.f === 'all' ? 'Mijozlarga «Sharh so‘rovi»ni yuboring — sharhlar shu yerda chiqadi.' : 'Bu tanlov bo‘yicha sharh yo‘q.');
 }
 ACT.fbf = el => { FBV.f = el.dataset.v; fbPaint(); };
+
+/* =========================================================================
+   VIDEO DAVOMAT — «Index jamoasi» guruhiga dumaloq video: kim, soat nechada.
+   Kim tashlamadi (bugun ishlaydigan instruktorlar), dam olishdagilar.
+   Belgilangan soatda admin botga kunlik xulosa.
+   ========================================================================= */
+const VA = { date: '', d: null, busy: false };
+const vaShift = (ymd, n) => { const d = new Date(`${ymd}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function vVdav(){
+  $('view').innerHTML = `<div class="view"><div id="vaTop">${skel(1)}</div><div id="vaL" style="margin-top:12px"></div></div>`;
+  vaLoad();
+}
+async function vaLoad(quiet){
+  try { VA.d = await api(`/api/admin/video-attendance${VA.date ? `?date=${encodeURIComponent(VA.date)}` : ''}`); VA.date = VA.d.date; vaPaint(); }
+  catch (e) { if (!quiet && $('vaTop')) $('vaTop').innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+}
+function vaBotNote(b){
+  if (!b || b.configured === false) return '<div class="note err">Instruktor boti sozlanmagan.</div>';
+  if (b.error) return `<div class="note warn">Bot holati tekshirilmadi: ${esc(b.error)}</div>`;
+  const gs = b.groups || [];
+  const lines = gs.map(g => `<li>«${esc(g.title || g.chat)}» — ${g.admin ? 'bot <b>admin</b> ✅' : g.status === 'member' ? 'bot oddiy a’zo' : g.status === 'left' || g.status === 'kicked' ? '<b>bot guruhda yo‘q</b>' : esc(g.status || 'noma’lum')}</li>`).join('');
+  const sees = b.can_read_all || gs.some(g => g.admin);
+  if (sees && gs.every(g => g.sees_all || g.status === 'left' || g.status === 'kicked')) {
+    return `<div class="note ok" style="font-size:13px">Bot guruhdagi videolarni ko‘radi${gs.length ? `:<ul style="margin:6px 0 0 18px;padding:0">${lines}</ul>` : '.'} Videoga 👍 qo‘yilsa — davomat yozildi.</div>`;
+  }
+  return `<div class="note warn" style="font-size:13px"><b>Bot guruhdagi dumaloq videolarni ko‘rmasligi mumkin.</b> Telegram botga guruhdagi oddiy xabarlarni faqat u admin bo‘lsa beradi.
+    <ol style="margin:6px 0 0 18px;padding:0"><li>«Index jamoasi» guruhi → nomini bosing → <b>Administratorlar</b> → <b>Administrator qo‘shish</b> → ${b.username ? `<b>@${esc(b.username)}</b>` : 'instruktor boti'}. Hech qanday huquq belgilash shart emas.</li>
+    <li>Guruhga bitta dumaloq video tashlab ko‘ring — bot 👍 qo‘ysa, ishlayapti.</li></ol>
+    ${lines ? `<ul style="margin:8px 0 0 18px;padding:0">${lines}</ul>` : ''}</div>`;
+}
+function vaPaint(){
+  const d = VA.d; if (!d || !$('vaTop')) return;
+  const isToday = d.date === d.today;
+  const cfg = d.cfg || { summary_at: '10:00', enabled: true };
+  $('vaTop').innerHTML = `
+    <div class="va-bar">
+      <button class="btn btn-soft" data-act="vaday" data-n="-1" style="width:auto;padding:0 14px">‹</button>
+      <input type="date" id="vaDate" value="${esc(d.date)}" max="${esc(d.today)}" aria-label="Kun">
+      <button class="btn btn-soft" data-act="vaday" data-n="1" style="width:auto;padding:0 14px" ${isToday ? 'disabled' : ''}>›</button>
+      ${isToday ? '' : '<button class="btn btn-soft" data-act="vaday" data-n="0" style="width:auto;padding:0 14px">Bugun</button>'}
+      <b style="margin-left:4px">${esc(dayTitleUz(d.date))}</b>
+    </div>
+    ${vaBotNote(d.bot)}
+    <div class="kpis" style="margin-top:12px">
+      <div class="kpi"><span>Tashladi</span><b>${nf(d.came.length)}</b><small>${nf(d.came.filter(c => c.late_min).length)} tasi kech</small></div>
+      <div class="kpi"><span>Tashlamadi</span><b>${nf(d.missing.length)}</b><small>bugun ishlaydigan instruktor</small></div>
+      <div class="kpi"><span>Dam olishda</span><b>${nf(d.off.length)}</b><small>grafik bo‘yicha</small></div>
+      <div class="kpi"><span>Videolar</span><b>${nf(d.total_videos)}</b><small>${d.groups.length ? esc(d.groups.map(g => g.title || g.chat).join(', ')) : 'guruh'}</small></div></div>`;
+  const came = d.came.map(c => `<div class="va-row"><span class="t">${esc(c.time)}</span>
+      <span class="n"><b>${esc(c.name)}</b><small>${c.instructor ? (c.work_start ? `ish ${esc(c.work_start)} dan` : 'instruktor') : 'instruktor emas'}${c.videos > 1 ? ` · ${c.videos} ta video` : ''}</small></span>
+      <span class="r">${c.late_min ? `<span class="va-late">${nf(c.late_min)} daq kech</span>` : c.work_start ? '<span class="va-ok">vaqtida</span>' : ''}
+        ${c.link ? `<a href="${esc(c.link)}" target="_blank" rel="noopener">▶ videoni ochish</a>` : ''}</span></div>`).join('');
+  $('vaL').innerHTML = `
+    <div class="sec"><div class="sec-h"><h2>✅ Tashladi — ${nf(d.came.length)}</h2></div>
+      ${came || emptyHtml('play', 'Hali hech kim tashlamagan', isToday ? 'Guruhga dumaloq video tashlanishi bilan shu yerda vaqti chiqadi.' : 'Bu kuni dumaloq video yozilmagan.')}</div>
+    ${d.missing.length ? `<div class="sec" style="margin-top:14px"><div class="sec-h"><h2>❌ Tashlamadi — ${nf(d.missing.length)}</h2></div>
+      ${d.missing.map(m => `<div class="va-miss"><b>${esc(m.name)}</b><small>ish ${esc(m.work_start)} dan</small></div>`).join('')}</div>` : ''}
+    ${d.off.length ? `<div class="sec" style="margin-top:14px"><div class="sec-h"><h2>🏖 Dam olishda — ${nf(d.off.length)}</h2></div>
+      <div class="chips">${d.off.map(o => `<span class="chip">${esc(o.name)}</span>`).join('')}</div></div>` : ''}
+    <div class="sec" style="margin-top:18px"><div class="sec-h"><h2>Kunlik xulosa — admin botga</h2></div>
+      <div class="va-cfg"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaOn" ${cfg.enabled ? 'checked' : ''}> Har kuni yuborilsin, soat</label>
+        <input type="time" id="vaAt" value="${esc(cfg.summary_at)}">
+        <button class="btn btn-primary" data-act="vacfg" style="width:auto;padding:0 18px">Saqlash</button></div>
+      <p class="ctl-meta">Admin botda «📹 Video davomat» turi yoqilgan chatlarga ketadi (Boshqaruv → Narxlar va ish vaqti → «Admin bot» → xabar turlari). Unda kim tashlagani, soati, kim kech qolgani va kim tashlamagani bo‘ladi.</p></div>`;
+  const inp = $('vaDate'); if (inp) inp.onchange = () => { if (inp.value) { VA.date = inp.value; vaLoad(); } };
+}
+function dayTitleUz(ymd){
+  const M = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+  const W = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
+  const [y, m, dd] = String(ymd).split('-').map(Number);
+  return `${dd}-${M[m - 1]}, ${W[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]}`;
+}
+ACT.vaday = el => {
+  const n = Number(el.dataset.n);
+  VA.date = n === 0 ? VA.d.today : vaShift(VA.date || VA.d.today, n);
+  if (VA.date > VA.d.today) VA.date = VA.d.today;
+  vaLoad();
+};
+ACT.vacfg = async el => {
+  busyBtn(el, true);
+  try {
+    const r = await post('/api/admin/video-attendance/config', { enabled: $('vaOn').checked, summary_at: $('vaAt').value });
+    if (VA.d) VA.d.cfg = r.cfg;
+    toast(r.cfg.enabled ? `Har kuni ${r.cfg.summary_at} da admin botga yuboriladi` : 'Kunlik xulosa o‘chirildi');
+  } catch (e) { fail(e); }
+  finally { busyBtn(el, false); }
+};
 
 /* =========================================================================
    SHARH SO'ROVI — Mini App orqali bron qilgan hamma mijozga Telegram xabar:

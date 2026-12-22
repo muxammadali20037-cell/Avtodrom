@@ -28,6 +28,7 @@ import { registerBookingSheetRoutes } from './booking-sheet-routes.js';
 import { registerSheetShareRoutes, handleGroupMessage } from './sheet-share.js';
 import { registerControlRoutes } from './control-view.js';
 import { registerTabloRoutes } from './tablo.js';
+import { registerVideoAttendanceRoutes } from './video-attendance.js';
 import { registerFeedbackRoutes } from './feedback.js';
 import { registerBossRoutes } from './boss-dashboard.js';
 import { registerBossEditsRoutes } from './boss-edits.js';
@@ -167,6 +168,8 @@ await registerSheetShareRoutes(app, { currentStaff, guardDesk });
 await registerControlRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
 /* Jonli tablo — /tablo (kim darsda, necha daqiqa qoldi, urilmagan cheklar) */
 await registerTabloRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
+/* Video davomat — guruhdagi dumaloq videolar */
+await registerVideoAttendanceRoutes(app, { guardAdmin });
 await registerFeedbackRoutes(app, { authenticateCustomer, guardAdmin, currentStaff });
 /* Boshliq ilovasi (iPhone) — maxfiy havola + PIN; admin havolani boshqaradi */
 await registerBossRoutes(app, { guardAdmin, currentStaff, adminUser, audit });
@@ -252,6 +255,9 @@ async function webhookDiagnostic(token: string, role: string, expectedUrl: strin
       const bad = (e: any) => Boolean(e?.error) || /\[yuborilmadi/.test(String(e?.reply || ''));
       const fails = log.filter(bad);
       out.bot = { events: log.length, last_at: log[0]?.at || null, last_ok: log[0] ? !bad(log[0]) : null, failed: fails.length, last_failed_at: fails[0]?.at || null };
+      /* guruhdagi oddiy xabarlarni (dumaloq video davomati) ko'ra oladimi */
+      const me = await telegramApi<any>(token, 'getMe', {}).catch(() => null);
+      if (me) out.bot.can_read_all_group_messages = Boolean(me.can_read_all_group_messages);
     }
     return out;
   } catch (error: any) { return { configured: true, role, expected_url: expectedUrl, error: String(error?.message || error) }; }
@@ -316,6 +322,15 @@ app.post('/api/telegram/instructor/webhook', async (request, reply) => {
   if (Number.isSafeInteger(chatId) && chatId > 0 && /^\/start(?:@\w+)?(?:\s.*)?$/i.test(text)) await handleInstructorStart(INSTRUCTOR_BOT_TOKEN, chatId, { id: chatId, first_name: message?.from?.first_name, last_name: message?.from?.last_name, username: message?.from?.username }, INSTRUCTOR_MINI_APP_URL);
   /* Instruktor botga «901234567 14:00» yozsa — shu instruktorga bron (Excel bron ustuniga).
      Faqat shaxsiy chat; Telegram qayta yubormasligi uchun xato bo'lsa ham 200. */
+  /* GURUHDAN: dumaloq video — video davomat (kim, soat nechada); bot 👍 qo'yadi */
+  else if (Number.isSafeInteger(chatId) && chatId < 0 && message?.video_note) {
+    try {
+      const { recordVideoAttendance, ackVideo } = await import('./video-attendance.js');
+      const r = await recordVideoAttendance(message);
+      if (r.recorded) await ackVideo(INSTRUCTOR_BOT_TOKEN, chatId, Number(message.message_id)).catch((e) => request.log.warn({ err: String(e?.message || e) }, 'video att reaction failed'));
+      else request.log.warn({ chat: chatId, msg: message?.message_id }, 'video att not recorded');
+    } catch (e) { request.log.error({ err: e }, 'video attendance failed'); }
+  }
   /* GURUHDAN: faqat «/ulash 123456» — Excel bron havolasi keladigan guruhni ulash */
   else if (Number.isSafeInteger(chatId) && chatId < 0 && text.startsWith('/')) {
     try {
@@ -402,7 +417,10 @@ async function runReminders(request: any, reply: any) {
     /* 20:00 dan keyin — guruhga ertangi Excel bron havolasi */
     const { runSheetGroupEvening } = await import('./sheet-share.js');
     await runSheetGroupEvening().catch((e) => console.error('sheet group evening failed:', e));
-    return { ok: true, ...result, digest };
+    /* Video davomat — belgilangan soatda admin botga kunlik xulosa */
+    const { runVideoAttendanceSummary } = await import('./video-attendance.js');
+    const video = await runVideoAttendanceSummary().catch((e) => ({ sent: false, error: e instanceof Error ? e.message : String(e) }));
+    return { ok: true, ...result, digest, video };
   } catch (e) {
     return reply.code(500).send({ ok: false, error: e instanceof Error ? e.message : 'Reminder run failed' });
   }

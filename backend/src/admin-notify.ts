@@ -41,7 +41,7 @@ export function adminPanelUrl(open?: string): string {
    ruxsati». Saqlash: admin_settings.admin_notify_prefs = { "<chat_id>": [...] }.
    Yozuv yo'q chat — HAMMA turdagi xabarlarni oladi (avvalgidek).
    ====================================================================== */
-export const NOTIFY_KINDS = ['booking_new', 'booking_closed', 'cancel_request', 'support', 'price_ok'] as const;
+export const NOTIFY_KINDS = ['booking_new', 'booking_closed', 'cancel_request', 'support', 'price_ok', 'video_att'] as const;
 export type NotifyKind = typeof NOTIFY_KINDS[number];
 export const NOTIFY_LABELS: Record<NotifyKind, string> = {
   booking_new: '🆕 Yangi bronlar',
@@ -49,6 +49,7 @@ export const NOTIFY_LABELS: Record<NotifyKind, string> = {
   cancel_request: '↩️ Bekor qilish so‘rovlari',
   support: '💬 Mijoz savollari',
   price_ok: '🔐 So‘mlik chek ruxsati (0, 1, 2 so‘m)',
+  video_att: '📹 Video davomat (kunlik xulosa)',
 };
 export const NOTIFY_PREFS_KEY = 'admin_notify_prefs';
 export const isNotifyKind = (k: unknown): k is NotifyKind => (NOTIFY_KINDS as readonly string[]).includes(String(k));
