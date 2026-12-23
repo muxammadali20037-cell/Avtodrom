@@ -47,6 +47,7 @@ beforeEach(async () => {
   ins(1, 'Aziz Karimov', AZIZ); ins(2, 'Komila Sobirova', KOMILA); ins(3, 'Bobur Aliyev', null); ins(4, 'Dam Oluvchi', null);
   const set = (key: string, value: any) => h.db.admin_settings.push({ key, value, updated_at: at('07:00') });
   set('work_start', { value: '08:00' }); set('work_end', { value: '19:00' });
+  set('video_att_cfg', { work_start: '' });
   set('instructor_schedule:ip-4', { week: { '3': { off: true, closed: [] } }, dates: {} });
   h.db.telegram_admins.push({ id: 1, telegram_chat_id: 5550001, is_active: true, title: 'Boss' });
   admin = (await h.login('boss', 'parol1234')).cookie;
@@ -202,10 +203,58 @@ describe('Hisobot guruhga', () => {
   it('kech yoqilsa (oynadan tashqari) yoki video yo‘q kuni — avtomatik ketmaydi', async () => {
     process.env.ADMIN_BOT_TOKEN = process.env.ADMIN_BOT_TOKEN || 'test-admin-token';
     const g = () => h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage');
-    h.db.admin_settings.push({ key: 'video_att_cfg', value: { summary_at: '10:00', enabled: true, group_post: true, group: { chat: GROUP, title: 'Index jamoasi' } }, updated_at: at('07:00') });
+    h.db.admin_settings.find((x: any) => x.key === 'video_att_cfg').value = { summary_at: '10:00', enabled: true, group_post: true, group: { chat: GROUP, title: 'Index jamoasi' } };
     expect((await runVideoAttendanceSummary(Date.parse(at('10:05')))).group).toMatchObject({ reason: 'no videos' });
     await video(AZIZ, '10:20');
     await runVideoAttendanceSummary(Date.parse(at('10:40')));
     expect(g()).toHaveLength(0);
+  });
+});
+
+describe('Hammaga bitta ish boshlanishi va guruhdagi xabarni tahrirlash', () => {
+  const cfgRow = () => h.db.admin_settings.find((x: any) => x.key === 'video_att_cfg');
+  const gsent = () => h.db.admin_settings.find((x: any) => x.key === `video_att_gsent:${D}`);
+  const edits = () => h.tgCalls.filter((c) => c.method === 'editMessageText');
+
+  it('sukut bo‘yicha 07:30 — kechikish shundan; qatorlarda «ish … dan» takrorlanmaydi', async () => {
+    cfgRow().value = {};
+    await video(AZIZ, '07:25');
+    await video(KOMILA, '07:42');
+    const r = await day();
+    expect(r.body.work_start).toBe('07:30');
+    expect(r.body.came.map((c: any) => c.late_min)).toEqual([0, 12]);
+    expect(r.body.missing[0].work_start).toBe('07:30');
+    await h.call('POST', '/api/admin/video-attendance/send', { cookie: admin, payload: { date: D, to: 'group' } });
+    const text = h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage').pop()!.text;
+    expect(text).toMatch(/Ish boshlanishi: 07:30/);
+    expect(text).toMatch(/07:42<\/b> ⚠️ 12 daq kech/);
+    expect(text).not.toMatch(/ dan/);
+  });
+
+  it('ish boshlanishi o‘zgartirilsa — guruhga ketgan xabar tahrirlanadi, yangi xabar yozilmaydi', async () => {
+    h.tgResults.set('sendMessage', { message_id: 900 });
+    await video(AZIZ, '07:52');
+    await h.call('POST', '/api/admin/video-attendance/send', { cookie: admin, payload: { date: D, to: 'group' } });
+    const before = h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage').length;
+    const r = await h.call('POST', '/api/admin/video-attendance/config', { cookie: admin, payload: { work_start: '07:30' } });
+    expect(r.body.group_edit).toBe('edited');
+    expect(edits()[0].body).toMatchObject({ chat_id: GROUP, message_id: 900 });
+    expect(edits()[0].body.text).toMatch(/22 daq kech/);
+    expect(h.telegram.filter((t) => t.chat === GROUP && t.method === 'sendMessage')).toHaveLength(before);
+  });
+
+  it('raqami saqlanmagan hisobot — topib, bir marta tahrirlanadi', async () => {
+    cfgRow().value = { enabled: false };
+    const last = await video(AZIZ, '07:52');
+    h.db.admin_settings.push({ key: `video_att_gsent:${D}`, value: { at: at('08:13'), manual: true }, updated_at: at('08:13') });
+    h.tgResults.set('forwardMessage', (b: any) => ({ message_id: 40, text: b.message_id === last + 2 ? '📹 Video davomat — 14-oktabr, chorshanba · 08:13 holati' : 'salom' }));
+    await runVideoAttendanceSummary(Date.parse(at('08:20')));
+    expect(edits()).toHaveLength(1);
+    expect(edits()[0].body).toMatchObject({ chat_id: GROUP, message_id: last + 2 });
+    /* o'qish uchun forward qilingan nusxalar o'chiriladi */
+    expect(h.tgCalls.filter((c) => c.method === 'deleteMessage').length).toBe(h.tgCalls.filter((c) => c.method === 'forwardMessage').length);
+    expect(gsent().value.edit).toBe('edited');
+    await runVideoAttendanceSummary(Date.parse(at('08:25')));
+    expect(edits()).toHaveLength(1);
   });
 });

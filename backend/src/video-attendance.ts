@@ -47,14 +47,16 @@ export type VaItem = {
   /** 'forward' — admin ertalabki videoni botga forward qilib yozdirgan */
   via?: 'group' | 'forward';
 };
-export type VaCfg = { summary_at: string; enabled: boolean; group_post: boolean; group: { chat: number; title: string | null } | null };
-const DEFAULT_CFG: VaCfg = { summary_at: '10:00', enabled: true, group_post: true, group: null };
+export type VaCfg = { summary_at: string; /** hammaga bitta ish boshlanishi; '' — har kimning grafigidan */ work_start: string; enabled: boolean; group_post: boolean; group: { chat: number; title: string | null } | null };
+const DEFAULT_CFG: VaCfg = { summary_at: '10:00', work_start: '07:30', enabled: true, group_post: true, group: null };
 export const VA_MAP_KEY = 'video_att_map';
 const VA_GROUP_SENT_PREFIX = 'video_att_gsent:';
 /** Avtomatik guruhga yuborish faqat shu oraliqda (kech deploy/yoqilganda eski kun yuborilmasin) */
 const GROUP_WINDOW_MIN = 20;
 /** «Odatda tashlaydiganlar» — oxirgi necha kunda video tashlagan akkauntlar */
 const REGULAR_DAYS = 14;
+/** Hisobot xabarini qidirishda oxirgi videodan keyin ko'riladigan xabarlar soni */
+const PROBE_LIMIT = 25;
 
 /* ------------------------------------------------------------------ */
 async function getSetting<T = any>(key: string): Promise<T | null> {
@@ -81,6 +83,7 @@ export async function readCfg(): Promise<VaCfg> {
   const g = v?.group && Number.isSafeInteger(Number(v.group.chat)) && Number(v.group.chat) < 0 ? { chat: Number(v.group.chat), title: v.group.title ?? null } : null;
   return {
     summary_at: at,
+    work_start: v?.work_start === '' ? '' : /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v?.work_start || '')) ? String(v.work_start) : DEFAULT_CFG.work_start,
     enabled: v?.enabled === undefined ? DEFAULT_CFG.enabled : Boolean(v.enabled),
     group_post: v?.group_post === undefined ? DEFAULT_CFG.group_post : Boolean(v.group_post),
     group: g,
@@ -229,9 +232,10 @@ export async function videoAttendanceDay(date: string, nowMs = Date.now()) {
   const past = Array.from({ length: REGULAR_DAYS }, (_, i) => {
     const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - i - 1); return d.toISOString().slice(0, 10);
   });
-  const [items, cd, map, prevRows] = await Promise.all([
+  const [items, cd, map, prevRows, cfg] = await Promise.all([
     readDay(date), controlData(date, nowMs), readMap(),
     supabaseRest<any[]>('admin_settings', { query: `?key=in.(${past.map((d) => q(VA_PREFIX + d)).join(',')})&select=key,value` }).catch(() => []),
+    readCfg(),
   ]);
   const ins = (cd.instructors || []).filter((i: any) => i.active);
   const insById = new Map(ins.map((i: any) => [String(i.id), i]));
@@ -261,7 +265,7 @@ export async function videoAttendanceDay(date: string, nowMs = Date.now()) {
   const came = [...byPerson.values()].map((p) => {
     const f = p.items[0];
     const i = p.ins ? insById.get(p.ins) : null;
-    const start = i ? workStart(i) : null;
+    const start = i ? cfg.work_start || workStart(i) : null;
     const t = hm(Date.parse(f.at));
     const late = start ? minOf(t) - minOf(start) : null;
     return {
@@ -279,9 +283,9 @@ export async function videoAttendanceDay(date: string, nowMs = Date.now()) {
   for (const i of ins) {
     const key = `ins:${i.id}`;
     if (cameKeys.has(key)) continue;
-    const start = workStart(i);
-    if (i.day?.off || !start) off.push({ key, ins: String(i.id), name: i.name });
-    else missing.push({ key, ins: String(i.id), name: i.name, work_start: start, kind: 'instructor' });
+    const own = workStart(i);
+    if (i.day?.off || !own) off.push({ key, ins: String(i.id), name: i.name });
+    else missing.push({ key, ins: String(i.id), name: i.name, work_start: cfg.work_start || own, kind: 'instructor' });
   }
   const regular = new Map<string, VaItem>();
   for (const row of prevRows || []) for (const x of itemsOf(row?.value)) regular.set(acc(x), x);
@@ -295,7 +299,7 @@ export async function videoAttendanceDay(date: string, nowMs = Date.now()) {
   const groups = [...new Map(items.filter((x) => x.chat).map((x) => [x.chat, { chat: x.chat, title: x.title }])).values()];
   /* ulanmagan akkauntlar — admin panelda «bu kim?» */
   const unlinked = came.filter((c) => !c.ins && c.linked_by !== 'admin').map((c) => ({ key: c.key, tg: c.tg, name: c.name }));
-  return { date, came, missing, off, groups, unlinked, instructors: insList, total_videos: items.length };
+  return { date, work_start: cfg.work_start, came, missing, off, groups, unlinked, instructors: insList, total_videos: items.length };
 }
 
 /* ------------------------------------------------------------------ */
@@ -332,12 +336,13 @@ export function dayTitleUz(date: string) {
 export function summaryText(day: Awaited<ReturnType<typeof videoAttendanceDay>>, asOf: string) {
   const L: string[] = [`📹 <b>Video davomat — ${escH(dayTitleUz(day.date))}</b> · ${escH(asOf)} holati`];
   if (day.groups.length) L.push(`Guruh: ${day.groups.map((g) => `«${escH(g.title || g.chat)}»`).join(', ')}`);
+  if (day.work_start) L.push(`Ish boshlanishi: ${day.work_start}`);
   L.push('', `✅ <b>Tashladi — ${day.came.length}</b>`);
-  day.came.forEach((c, n) => L.push(`${n + 1}. ${escH(c.name)}${c.ins_name && normName(c.ins_name) !== normName(c.name) ? ` (${escH(c.ins_name)})` : ''} — <b>${c.time}</b>${c.late_min ? ` ⚠️ ${c.late_min} daq kech (ish ${c.work_start} dan)` : ''}`));
+  day.came.forEach((c, n) => L.push(`${n + 1}. ${escH(c.name)}${c.ins_name && normName(c.ins_name) !== normName(c.name) ? ` (${escH(c.ins_name)})` : ''} — <b>${c.time}</b>${c.late_min ? ` ⚠️ ${c.late_min} daq kech${day.work_start ? '' : ` (ish ${c.work_start} dan)`}` : ''}`));
   if (!day.came.length) L.push('— hali hech kim tashlamagan');
   if (day.missing.length) {
     L.push('', `❌ <b>Tashlamadi — ${day.missing.length}</b>`);
-    for (const m of day.missing) L.push(`• ${escH(m.name)}${m.work_start ? ` — ish ${m.work_start} dan` : ''}`);
+    for (const m of day.missing) L.push(`• ${escH(m.name)}${m.work_start && !day.work_start ? ` — ish ${m.work_start} dan` : ''}`);
   }
   if (day.off.length) L.push('', `🏖 Dam olishda: ${day.off.length}`);
   return L.join('\n');
@@ -352,12 +357,72 @@ export async function postGroupReport(date: string, nowMs = Date.now(), day?: Aw
   const chats = d.groups.length ? d.groups.map((g) => g.chat) : cfg.group ? [cfg.group.chat] : [];
   if (!chats.length) return { sent: 0, chats: 0, error: 'Guruh hali ma’lum emas — guruhga bitta dumaloq video tashlansin' };
   const text = summaryText({ ...d, groups: [] }, hm(nowMs));
-  let sent = 0; const errors: string[] = [];
+  let sent = 0; const errors: string[] = []; const msgs: ReportMsg[] = [];
   for (const chat of chats) {
-    try { await telegramApi(token, 'sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true }); sent++; }
-    catch (e: any) { errors.push(String(e?.message || e)); }
+    try {
+      const m = await telegramApi<any>(token, 'sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true });
+      sent++;
+      if (m?.message_id) msgs.push({ chat, msg: Number(m.message_id) });
+    } catch (e: any) { errors.push(String(e?.message || e)); }
   }
-  return { sent, chats: chats.length, errors };
+  return { sent, chats: chats.length, errors, msgs };
+}
+
+type ReportMsg = { chat: number; msg: number };
+/**
+ * Xabar raqami saqlanmagan hisobotni topish: oxirgi videodan keyingi xabarlar
+ * administratorning shaxsiy chatiga ovozsiz forward qilib o'qiladi va darhol
+ * o'chiriladi. Faqat sarlavhasi shu kunning davomati bo'lgani olinadi.
+ */
+async function findReportMessages(token: string, date: string, sentAt: string): Promise<ReportMsg[]> {
+  const after = new Map<number, number>();
+  for (const x of await readDay(date)) {
+    if (x.chat && x.msg && (!sentAt || x.at <= sentAt)) after.set(x.chat, Math.max(after.get(x.chat) || 0, x.msg));
+  }
+  if (!after.size) return [];
+  const { adminChatIds } = await import('./admin-notify.js');
+  let reader = 0;
+  for (const id of await adminChatIds().catch(() => [] as number[])) {
+    if (await telegramApi(token, 'sendChatAction', { chat_id: id, action: 'typing' }).then(() => true, () => false)) { reader = id; break; }
+  }
+  if (!reader) return [];
+  const head = `📹 Video davomat — ${dayTitleUz(date)}`;
+  const found: ReportMsg[] = [];
+  for (const [chat, last] of after) {
+    for (let msg = last + 1; msg <= last + PROBE_LIMIT; msg++) {
+      const f = await telegramApi<any>(token, 'forwardMessage', { chat_id: reader, from_chat_id: chat, message_id: msg, disable_notification: true }).catch(() => null);
+      if (!f?.message_id) continue;
+      await telegramApi(token, 'deleteMessage', { chat_id: reader, message_id: f.message_id }).catch(() => {});
+      if (String(f.text || '').startsWith(head)) { found.push({ chat, msg }); break; }
+    }
+  }
+  return found;
+}
+
+/** Guruhdagi bugungi hisobot xabarini hozirgi ma'lumot bilan tahrirlaydi (yangi xabar yozmaydi) */
+export async function editGroupReport(date: string, nowMs = Date.now()) {
+  const token = TOKEN();
+  const rec = await getSetting<any>(VA_GROUP_SENT_PREFIX + date).catch(() => null);
+  if (!token || !rec) return { status: 'none' as const, msgs: [] as ReportMsg[] };
+  let msgs: ReportMsg[] = Array.isArray(rec.msgs) ? rec.msgs : [];
+  if (!msgs.length) msgs = await findReportMessages(token, date, String(rec.at || ''));
+  if (!msgs.length) return { status: 'not_found' as const, msgs };
+  const d = await videoAttendanceDay(date, nowMs);
+  const text = summaryText({ ...d, groups: [] }, hm(nowMs));
+  let ok = 0;
+  for (const m of msgs) {
+    try { await telegramApi(token, 'editMessageText', { chat_id: m.chat, message_id: m.msg, text, parse_mode: 'HTML', disable_web_page_preview: true }); ok++; }
+    catch (e: any) { if (/not modified/i.test(String(e?.message || e))) ok++; }
+  }
+  return { status: ok ? ('edited' as const) : ('failed' as const), msgs };
+}
+/** Tahrirlab, natijasini yozib qo'yadi */
+async function refreshGroupReport(date: string, nowMs: number) {
+  const rec = await getSetting<any>(VA_GROUP_SENT_PREFIX + date).catch(() => null);
+  if (!rec) return 'none';
+  const r = await editGroupReport(date, nowMs);
+  await setSetting(VA_GROUP_SENT_PREFIX + date, { ...rec, msgs: r.msgs, edit: r.status });
+  return r.status;
 }
 export async function postAdminReport(date: string, nowMs = Date.now(), day?: Awaited<ReturnType<typeof videoAttendanceDay>>) {
   const d = day || await videoAttendanceDay(date, nowMs);
@@ -367,10 +432,16 @@ export async function postAdminReport(date: string, nowMs = Date.now(), day?: Aw
 
 /** Belgilangan soatdan keyin, kuniga bir marta (cron har 5 daqiqada chaqiradi) */
 export async function runVideoAttendanceSummary(nowMs = Date.now()) {
-  const cfg = await readCfg();
-  if (!cfg.enabled) return { sent: false, reason: 'off' };
   const date = tashkentYmdOf(nowMs);
   const now = hm(nowMs);
+  /* Xabar raqami saqlanmagan bugungi hisobot (eski versiya yuborgan) — bir marta topib tahrirlanadi */
+  const old = await getSetting<any>(VA_GROUP_SENT_PREFIX + date).catch(() => null);
+  if (old && !old.msgs) {
+    await setSetting(VA_GROUP_SENT_PREFIX + date, { ...old, msgs: [] });   // avval belgi — ikki marta urinilmasin
+    await refreshGroupReport(date, nowMs).catch(() => {});
+  }
+  const cfg = await readCfg();
+  if (!cfg.enabled) return { sent: false, reason: 'off' };
   if (now < cfg.summary_at) return { sent: false, reason: 'early' };
   const out: any = { sent: false };
   let day: Awaited<ReturnType<typeof videoAttendanceDay>> | null = null;
@@ -388,8 +459,9 @@ export async function runVideoAttendanceSummary(nowMs = Date.now()) {
   if (cfg.group_post && inWindow && !(await getSetting(VA_GROUP_SENT_PREFIX + date).catch(() => null))) {
     day = day || await videoAttendanceDay(date, nowMs);
     if (day.total_videos) {
-      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date(nowMs).toISOString() });
+      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date(nowMs).toISOString(), msgs: [] });
       out.group = await postGroupReport(date, nowMs, day);
+      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date(nowMs).toISOString(), msgs: out.group.msgs || [] });
     } else out.group = { sent: 0, reason: 'no videos' };
   }
   return out;
@@ -416,13 +488,18 @@ export async function registerVideoAttendanceRoutes(app: FastifyInstance, deps: 
       await deps.guardAdmin(req);
       const at = String(req.body?.summary_at ?? '');
       if (at && !/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) return reply.code(400).send({ ok: false, error: 'Vaqt HH:MM bo‘lsin, masalan 10:00' });
+      const ws = req.body?.work_start;
+      if (ws !== undefined && ws !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(ws))) return reply.code(400).send({ ok: false, error: 'Ish boshlanishi HH:MM bo‘lsin, masalan 07:30' });
       const cur = await readCfg();
       const next = await saveCfg({
         summary_at: at || cur.summary_at,
+        work_start: ws === undefined ? cur.work_start : String(ws),
         enabled: req.body?.enabled === undefined ? cur.enabled : Boolean(req.body.enabled),
         group_post: req.body?.group_post === undefined ? cur.group_post : Boolean(req.body.group_post),
       });
-      return { ok: true, cfg: next };
+      /* ish boshlanishi o'zgarsa — bugun guruhga ketgan hisobot ham yangilanadi */
+      const group_edit = next.work_start !== cur.work_start ? await refreshGroupReport(tashkentYmdOf(Date.now()), Date.now()).catch(() => 'failed') : undefined;
+      return { ok: true, cfg: next, group_edit };
     } catch (e: any) {
       return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'Saqlanmadi' });
     }
@@ -437,7 +514,7 @@ export async function registerVideoAttendanceRoutes(app: FastifyInstance, deps: 
       if (to === 'admins') { const r = await postAdminReport(date); return { ok: true, to, ...r }; }
       const r = await postGroupReport(date);
       if (!r.sent) return reply.code(409).send({ ok: false, error: r.error || (r as any).errors?.[0] || 'Guruhga yuborilmadi' });
-      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date().toISOString(), manual: true });
+      await setSetting(VA_GROUP_SENT_PREFIX + date, { at: new Date().toISOString(), manual: true, msgs: r.msgs || [] });
       return { ok: true, to, ...r };
     } catch (e: any) {
       return reply.code(e?.statusCode ?? 500).send({ ok: false, error: e?.message || 'Yuborilmadi' });

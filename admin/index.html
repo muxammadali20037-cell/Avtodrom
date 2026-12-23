@@ -8012,7 +8012,9 @@ function vaPaint(){
       <div class="chips">${d.off.map(o => `<span class="chip">${esc(o.name)}</span>`).join('')}</div></div>` : ''}
     <div class="note" style="margin-top:14px;font-size:13px"><b>Bot ko‘rmagan videolar</b> (masalan, bot admin qilinishidan oldingi ertalabki): guruhdan o‘sha videolarni belgilab, <b>instruktor botiga forward</b> qiling (shaxsiy chat). Bot har biriga «✅ Davomatga yozildi: Ism — 07:52» deb javob beradi — asl muallif va asl vaqt bilan. Faqat admin bot ulangan akkaunt qila oladi.</div>
     <div class="sec" style="margin-top:18px"><div class="sec-h"><h2>Har kungi hisobot</h2></div>
-      <div class="va-cfg"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaOn" ${cfg.enabled ? 'checked' : ''}> Har kuni, soat</label>
+      <div class="va-cfg"><label style="display:flex;align-items:center;gap:8px">Ish boshlanishi (hammaga)</label>
+        <input type="time" id="vaWs" value="${esc(cfg.work_start ?? '07:30')}" aria-label="Ish boshlanishi">
+        <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaOn" ${cfg.enabled ? 'checked' : ''}> Har kuni, soat</label>
         <input type="time" id="vaAt" value="${esc(cfg.summary_at)}">
         <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="vaGrp" ${cfg.group_post ? 'checked' : ''}> guruhga ham${cfg.group?.title ? ` («${esc(cfg.group.title)}»)` : ''}</label>
         <button class="btn btn-primary" data-act="vacfg" style="width:auto;padding:0 18px">Saqlash</button></div>
@@ -8048,9 +8050,10 @@ ACT.vasend = async el => {
 ACT.vacfg = async el => {
   busyBtn(el, true);
   try {
-    const r = await post('/api/admin/video-attendance/config', { enabled: $('vaOn').checked, summary_at: $('vaAt').value, group_post: $('vaGrp').checked });
+    const r = await post('/api/admin/video-attendance/config', { work_start: $('vaWs').value, enabled: $('vaOn').checked, summary_at: $('vaAt').value, group_post: $('vaGrp').checked });
     if (VA.d) VA.d.cfg = r.cfg;
     toast(r.cfg.enabled ? `Har kuni ${r.cfg.summary_at} da admin botga yuboriladi` : 'Kunlik xulosa o‘chirildi');
+    vaLoad();
   } catch (e) { fail(e); }
   finally { busyBtn(el, false); }
 };

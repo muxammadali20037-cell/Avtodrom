@@ -194,7 +194,8 @@ export async function makeHarness(): Promise<Harness> {
         telegram.push({ chat: Number(body.chat_id), text: String(body.text || ''), markup: body.reply_markup, parse: body.parse_mode, method: tgMethod });
       }
       tgCalls.push({ method: tgMethod, body });
-      const result = tgResults.has(tgMethod) ? tgResults.get(tgMethod) : tgMethod === 'getMe' ? { username: 'avtodrom_admin_bot' } : tgMethod === 'getChat' ? { first_name: 'Chat', last_name: String(body?.chat_id ?? '') } : {};
+      const preset = tgResults.get(tgMethod);
+      const result = tgResults.has(tgMethod) ? (typeof preset === 'function' ? preset(body) : preset) : tgMethod === 'getMe' ? { username: 'avtodrom_admin_bot' } : tgMethod === 'getChat' ? { first_name: 'Chat', last_name: String(body?.chat_id ?? '') } : {};
       return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, result }), json: async () => ({ ok: true, result }), headers: H } as any;
     }
 

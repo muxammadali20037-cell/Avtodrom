@@ -262,6 +262,9 @@ async function webhookDiagnostic(token: string, role: string, expectedUrl: strin
         const { readDay } = await import('./video-attendance.js');
         const { tashkentYmdOf } = await import('./instructor-schedule.js');
         out.bot.video_today = (await readDay(tashkentYmdOf(Date.now()))).length;
+        const { supabaseRest } = await import('./supabase.js');
+        const sent = await supabaseRest<any[]>('admin_settings', { query: `?key=eq.${encodeURIComponent(`video_att_gsent:${tashkentYmdOf(Date.now())}`)}&select=value&limit=1` });
+        out.bot.video_report_edit = sent?.[0]?.value?.edit ?? null;
       } catch { /* ixtiyoriy */ }
     }
     return out;
