@@ -184,6 +184,23 @@ describe('Parol bilan: Jami / P1 / P2 alohida-alohida', () => {
     expect(r.body.by_method).toEqual({ cash: 300000 + 50000, card: 280000 + 40000, click: 30000 });
   });
 
+  it('pullik avtoshkola o‘quvchilari — alohida qator va jamiga kiradi', async () => {
+    const base = globalThis.fetch;
+    globalThis.fetch = (async (u: any, o: any) => {
+      const r: any = await base(u, o);
+      if (!String(u).includes('/api/bridge/owner')) return r;
+      const d = await r.json();
+      d.school = { money: { total: 300000, cash: 100000, terminal: 200000, click: 0, count: 3 }, money_previous: { total: 0 } };
+      return { ok: true, status: 200, json: async () => d, text: async () => JSON.stringify(d), headers: r.headers } as any;
+    }) as any;
+    const r = await h.call('GET', '/api/admin/report/summary?period=day', { cookie: kassa1, report: true });
+    globalThis.fetch = base;
+    expect(r.body.school_paid).toMatchObject({ total: 300000, cash: 100000, terminal: 200000, count: 3 });
+    expect(r.body.platniy.total).toBe(120000);
+    expect(r.body.total).toBe(580000 + 120000 + 300000);
+    expect(r.body.by_method).toEqual({ cash: 450000, card: 520000, click: 30000 });
+  });
+
   it('avtodrom12 javob bermasa — Avtodrom qismi baribir chiqadi, sababi aytiladi', async () => {
     bridgeOk = false;
     const r = await h.call('GET', '/api/admin/report/summary?period=day', { cookie: admin, report: true });

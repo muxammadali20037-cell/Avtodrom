@@ -13,7 +13,8 @@ import { requireReport, reportErr } from './shift-routes.js';
  *
  *   GET /api/admin/report/summary?period=&date= | ?from=&to=
  *       UMUMIY: Avtodrom kassalari (P1, P2 — alohida-alohida) + Platniy
- *       (avtodrom12) — jami va har biri alohida, oldingi davr bilan.
+ *       (avtodrom12) + pullik avtoshkola o'quvchilari (avtodrom12) — jami va
+ *       har biri alohida, oldingi davr bilan.
  *   GET /api/admin/report/platniy?period=&date= | ?from=&to=
  *       PLATNIY (avtodrom12, vaqt ochib kiradigan mashinalar): tushum,
  *       to'lov usullari, postlar, qarzlar, soatlar, dinamika.
@@ -126,6 +127,21 @@ function platniyOf(bridge: Awaited<ReturnType<typeof fetchOwnerBridge>>, fromYmd
   };
 }
 
+/**
+ * PULLIK AVTOSHKOLA o'quvchilari (25.12): puli avtodrom12 kassasiga (1-POST)
+ * tushadi, lekin «Platniy» avtoshkolasiz hisoblanadi — umumiy hisobotda
+ * alohida qator bo'lmasa, jami kassalardagi puldan kam chiqardi.
+ */
+function schoolPaidOf(bridge: Awaited<ReturnType<typeof fetchOwnerBridge>>) {
+  if (!bridge.ok) return { ok: false, total: 0, cash: 0, terminal: 0, click: 0, count: 0, previous_total: 0, change: 0 };
+  const M = bridge.data?.school?.money || {}, pv = bridge.data?.school?.money_previous || {};
+  return {
+    ok: true,
+    total: n(M.total), cash: n(M.cash), terminal: n(M.terminal), click: n(M.click), count: n(M.count),
+    previous_total: n(pv.total), change: pct(n(M.total), n(pv.total)),
+  };
+}
+
 export async function registerReportRoutes(app: FastifyInstance) {
   const noStore = (reply: any) => reply.header('Cache-Control', 'no-store');
 
@@ -139,20 +155,22 @@ export async function registerReportRoutes(app: FastifyInstance) {
         fetchOwnerBridge(P.fromYmd, P.toYmd, P.bucket, P.partial ? new Date(P.now) : null),
       ]);
       const pl = platniyOf(bridge, P.fromYmd, P.toYmd, P.bucket, false) as any;
-      const total = avd.total + (pl.ok ? pl.total : 0);
-      const prevTotal = avd.previous_total + (pl.ok ? pl.previous_total : 0);
+      const sp = schoolPaidOf(bridge);
+      const total = avd.total + (pl.ok ? pl.total : 0) + sp.total;
+      const prevTotal = avd.previous_total + (pl.ok ? pl.previous_total : 0) + sp.previous_total;
       return {
         ok: true,
         period: P.range.period, label: P.range.label, from_day: P.fromYmd, to_day: P.toYmd,
         compare: { partial: P.partial, prev_from: P.prevFrom.toISOString(), prev_to: P.prevTo.toISOString() },
         total, previous_total: prevTotal, change: pct(total, prevTotal),
         by_method: {
-          cash: avd.cash + (pl.ok ? pl.cash : 0),
-          card: avd.card + (pl.ok ? pl.terminal : 0),
-          click: pl.ok ? pl.click : 0,
+          cash: avd.cash + (pl.ok ? pl.cash : 0) + sp.cash,
+          card: avd.card + (pl.ok ? pl.terminal : 0) + sp.terminal,
+          click: (pl.ok ? pl.click : 0) + sp.click,
         },
         avtodrom: avd,
         platniy: pl,
+        school_paid: sp,
       };
     } catch (e: any) {
       return reply.code(e?.statusCode ?? 500).send(reportErr(e, 'Umumiy hisobot yuklanmadi'));

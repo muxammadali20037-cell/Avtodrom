@@ -455,15 +455,17 @@ export async function buildBossData(query: any) {
   const a12 = bridge.ok ? bridge.data : null;
   const P = a12?.paid?.totals || {}, PP = a12?.paid?.previous || {};
   const S = a12?.school?.totals || {}, SP = a12?.school?.previous || {};
+  /* pullik avtoshkola puli — kassa qoidasi bo'yicha (to'lov turi bilan) */
+  const SM = a12?.school?.money, SMP = a12?.school?.money_previous;
   const E = a12?.expenses || {};
   const a12warn: Array<{ section: string }> = Array.isArray(a12?.warnings) ? a12.warnings : [];
   const expensesOk = bridge.ok && !a12warn.some((w) => String(w.section).startsWith('expenses'));
 
   /* --- UMUMIY --- */
   const revenue = {
-    avtodrom: n(avd.kassa.totals.total), paid: n(P.revenue), school: n(S.revenue),
+    avtodrom: n(avd.kassa.totals.total), paid: n(P.revenue), school: n(SM?.total ?? S.revenue),
   };
-  const prevRevenue = { avtodrom: n(avd.kassa.previous_total), paid: n(PP.revenue), school: n(SP.revenue) };
+  const prevRevenue = { avtodrom: n(avd.kassa.previous_total), paid: n(PP.revenue), school: n(SMP?.total ?? SP.revenue) };
   const total = revenue.avtodrom + revenue.paid + revenue.school;
   const prevTotal = prevRevenue.avtodrom + prevRevenue.paid + prevRevenue.school;
   const expenses = expensesOk ? n(E.total) : 0, prevExpenses = expensesOk ? n(E.previous_total) : 0;
@@ -504,9 +506,9 @@ export async function buildBossData(query: any) {
       revenue: total, previous_revenue: prevTotal, change: pct(total, prevTotal),
       by_part: revenue, previous_by_part: prevRevenue,
       by_method: {
-        cash: n(avd.kassa.totals.cash) + n(P.cash),
-        card: n(avd.kassa.totals.card) + n(P.terminal),
-        click: n(P.click),
+        cash: n(avd.kassa.totals.cash) + n(P.cash) + n(SM?.cash),
+        card: n(avd.kassa.totals.card) + n(P.terminal) + n(SM?.terminal),
+        click: n(P.click) + n(SM?.click),
       },
       visits, minutes,
       expenses, previous_expenses: prevExpenses, expenses_change: pct(expenses, prevExpenses),

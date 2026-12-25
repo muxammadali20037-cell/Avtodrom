@@ -4652,11 +4652,18 @@ function paintSummary(){
         <small class="muted">${nf(P.sessions)} kirish · naqd ${nf(P.cash)} · terminal ${nf(P.terminal)}${P.click ? ` · Click ${nf(P.click)}` : ''}${P.debt ? ` · qarz ${nf(P.debt)}` : ''}</small></span>
         <b style="text-align:right">${nf(P.total)} so‘m<br><small style="font-weight:600">${chg(P.change)}</small></b></div>`
     : `<div class="sum-row"><span style="flex:1"><b>Platniy</b> <small class="muted">avtodrom12</small><br><small class="bad-t">${esc(P.error || 'ma’lumot kelmadi')}${P.hint ? ' — ' + esc(P.hint) : ''}</small></span><b>—</b></div>`;
+  const S = d.school_paid || {};
+  const spRow = S.total
+    ? `<div class="sum-row"><span style="flex:1"><b>Avtoshkola pullik</b> <small class="muted">avtodrom12</small><br>
+        <small class="muted">${nf(S.count)} o‘quvchi · naqd ${nf(S.cash)} · terminal ${nf(S.terminal)}${S.click ? ` · Click ${nf(S.click)}` : ''}</small></span>
+        <b style="text-align:right">${nf(S.total)} so‘m<br><small style="font-weight:600">${chg(S.change)}</small></b></div>`
+    : '';
   const parts = [...regs.map(r => ({ name: `Kassa ${r.code}`, v: Number(r.total) || 0, sub: `${nf(r.receipts)} chek` })),
     ...(un.receipts ? [{ name: 'Kassaga bog‘lanmagan', v: Number(un.total) || 0, sub: `${nf(un.receipts)} chek` }] : []),
-    ...(P.ok ? [{ name: 'Platniy', v: Number(P.total) || 0, sub: `${nf(P.sessions)} kirish` }] : [])];
+    ...(P.ok ? [{ name: 'Platniy', v: Number(P.total) || 0, sub: `${nf(P.sessions)} kirish` }] : []),
+    ...(S.total ? [{ name: 'Avtoshkola pullik', v: Number(S.total) || 0, sub: `${nf(S.count)} o‘quvchi` }] : [])];
   $('umBody').innerHTML = `<div class="kpis">
-      <div class="kpi main"><span>${esc(perTitle(UM))} · jami tushum · P1 + P2${P.ok ? ' + platniy' : ''}</span><b>${nf(d.total)} so‘m</b><small>${arrow(d.change) || 'oldingi davr bilan bir xil'}</small></div>
+      <div class="kpi main"><span>${esc(perTitle(UM))} · jami tushum · P1 + P2${P.ok ? ' + platniy' : ''}${S.total ? ' + avtoshkola pullik' : ''}</span><b>${nf(d.total)} so‘m</b><small>${arrow(d.change) || 'oldingi davr bilan bir xil'}</small></div>
       <div class="kpi"><span>Naqd</span><b>${nf(M.cash)}</b></div><div class="kpi"><span>Karta / terminal</span><b>${nf(M.card)}</b></div>
       ${M.click ? `<div class="kpi"><span>Click</span><b>${nf(M.click)}</b></div>` : ''}
       <div class="kpi"><span>Avtodrom (P1 + P2)</span><b>${nf(A.total)}</b><small>${nf(A.receipts)} chek</small></div></div>
@@ -4665,6 +4672,7 @@ function paintSummary(){
       ${un.receipts ? `<div class="sum-row"><span style="flex:1"><b>Kassaga bog‘lanmagan</b><br><small class="muted">${nf(un.receipts)} chek (eski to‘lovlar)</small></span><b>${nf(un.total)} so‘m</b></div>` : ''}
       <div class="sum-row"><span style="flex:1"><b style="color:var(--accent)">Avtodrom jami (P1 + P2)</b><br><small class="muted">naqd ${nf(A.cash)} · karta ${nf(A.card)}</small></span><b style="text-align:right">${nf(A.total)} so‘m<br><small style="font-weight:600">${chg(A.change)}</small></b></div>
       ${plRow}
+      ${spRow}
       <div class="sum-row" style="font-size:16px"><span style="flex:1"><b>JAMI</b></span><b>${nf(d.total)} so‘m</b></div></div>
     ${parts.length > 1 ? `<div class="card" style="margin-top:12px"><div class="sec-h"><h2>Ulushlar</h2></div>${rankHtml(parts.sort((a, b) => b.v - a.v))}</div>` : ''}
     <div class="list" style="margin-top:12px">
