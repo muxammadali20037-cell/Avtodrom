@@ -1144,7 +1144,7 @@ $('scanBtn').onclick = () => {
       const code = extractCode(raw);
       try { tg.closeScanQrPopup(); } catch (e) {}
       /* Tanilmagan QR — jim yopilib qolmasin: raqam bilan kiritish oynasi */
-      if (!code) { manualCode('QR tanilmadi. Chek ostidagi 4 xonali raqamni yozing.'); return true; }
+      if (!code) { manualCode('QR tanilmadi. Chekdagi raqamni yozing (avtoshkola cheki — 5 xonali, pastdagi tugma).'); return true; }
       verifyCode(code);
       return true;
     });
@@ -1165,14 +1165,16 @@ function extractCode(raw){
 }
 /* QO'LDA: avval 4 xonali raqam (raqamli klaviatura, 4-raqamda o'zi tekshiradi);
    kerak bo'lsa — harfli to'liq kod */
-function manualCode(note, letters = false){
-  sheet(`<h2 style="margin:0 0 4px">${letters ? 'Chek kodini kiriting' : 'Chek raqami'}</h2>
-    <p class="sub">${letters ? 'Avtodrom cheki: AVD-260901-6KBCQ · Bron kodi: AVD-1234 · Avtoshkola: AVS-12345' : 'QR ostidagi 4 xonali raqam'}</p>
+function manualCode(note, letters = false, school = false){
+  const len = school ? 5 : 4;
+  sheet(`<h2 style="margin:0 0 4px">${letters ? 'Chek kodini kiriting' : school ? '🎓 Avtoshkola cheki' : 'Chek raqami'}</h2>
+    <p class="sub">${letters ? 'Avtodrom cheki: AVD-260901-6KBCQ · Bron kodi: AVD-1234 · Avtoshkola: AVS-12345' : `QR yonidagi ${len} xonali raqam`}</p>
     ${note ? `<div class="alert a-warn" style="margin:10px 0">${esc(note)}</div>` : ''}
     <div class="field"><input id="mcInput" ${letters
       ? 'placeholder="AVD-… yoki AVS-12345" autocapitalize="characters"'
-      : 'class="pin4" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="• • • •"'} autocomplete="off"></div>
+      : `class="pin4" inputmode="numeric" pattern="[0-9]*" maxlength="${len}" placeholder="${Array(len).fill('•').join(' ')}"`} autocomplete="off"></div>
     <div id="mcAlert"></div>
+    ${letters ? '' : `<button class="linkbtn mcmode" id="mcSchool">${school ? '← Avtodrom cheki (4 xonali)' : '🎓 Avtoshkola cheki (5 xonali raqam)'}</button>`}
     <button class="linkbtn mcmode" id="mcMode">${letters ? '← 4 xonali raqam bilan' : 'Harfli kod (AVD-…, AVS-…) bilan'}</button>
     <div class="acts two" style="padding:0">
       <button class="btn" id="mcNo">Bekor</button>
@@ -1181,19 +1183,20 @@ function manualCode(note, letters = false){
   let sent = false;
   const go = () => {
     const code = extractCode(inp.value) || inp.value.trim().toUpperCase();
-    if (!code) { $('mcAlert').innerHTML = `<div class="alert a-err">${letters ? 'Kodni kiriting' : '4 ta raqamni kiriting'}</div>`; return; }
+    if (!code) { $('mcAlert').innerHTML = `<div class="alert a-err">${letters ? 'Kodni kiriting' : `${len} ta raqamni kiriting`}</div>`; return; }
     if (sent) return; sent = true;
     verifyCode(code);
   };
   inp.addEventListener('input', () => {
     if (letters) { inp.value = inp.value.toUpperCase(); return; }
-    inp.value = inp.value.replace(/\D/g, '').slice(0, 4);
-    if (inp.value.length === 4) go();
+    inp.value = inp.value.replace(/\D/g, '').slice(0, len);
+    if (inp.value.length === len) go();
   });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   setTimeout(() => inp.focus(), 120);
   $('mcNo').onclick = closeSheet;
   $('mcMode').onclick = () => manualCode('', !letters);
+  if ($('mcSchool')) $('mcSchool').onclick = () => manualCode('', false, !school);
   $('mcYes').onclick = go;
 }
 async function verifyCode(code){

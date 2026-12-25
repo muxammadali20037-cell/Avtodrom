@@ -265,29 +265,6 @@ async function nextPickupCode(): Promise<string> {
   return 'AVD-' + String(10000 + Math.floor(Math.random() * 90000));
 }
 
-/** Instruktorning shu oraliqda boshqa broni bormi.
-    Bazadagi no_instructor_overlap cheklovi baribir to'sadi, lekin
-    OLDINDAN bilsak chekni ishlatmaymiz va u yonib ketmaydi. */
-async function instructorBusyAt(instructorId: string, start: Date, minutes: number): Promise<string | null> {
-  const end = new Date(start.getTime() + minutes * 60000);
-  /* Kun chegarasi bilan cheklaymiz — ro'yxat kichik bo'lsin */
-  const from = new Date(start.getTime() - 12 * 3600e3).toISOString();
-  const to = new Date(end.getTime() + 12 * 3600e3).toISOString();
-  const rows = await supabaseRest<any[]>('bookings', {
-    query: `?instructor_id=eq.${q(instructorId)}&status=in.(pending,confirmed,in_progress)` +
-           `&start_at=gte.${q(from)}&start_at=lt.${q(to)}&select=id,start_at,end_at,status&limit=50`,
-  }).catch(() => []);
-  const hit = rows.find(b => {
-    const s0 = new Date(b.start_at).getTime();
-    const e0 = new Date(b.end_at || b.start_at).getTime();
-    return s0 < end.getTime() && e0 > start.getTime();
-  });
-  if (!hit) return null;
-  const t = new Intl.DateTimeFormat('uz-UZ', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })
-    .format(new Date(hit.start_at));
-  return `Bu vaqtda sizda boshqa bron bor (${t}). Avval uni yakunlang yoki boshqa vaqtda skanerlang.`;
-}
-
 /** Avtoshkola o'quvchisi uchun mijoz yozuvi. Har o'quvchi bitta yozuv
  *  bo'lishi uchun external_ref ishlatiladi; bazada u ustun bo'lmasa
  *  telefon yoki ism bo'yicha topiladi (migratsiyasiz ham ishlaydi). */
@@ -372,11 +349,10 @@ async function instructorNameOf(profileId: string): Promise<string | null> {
 }
 
 /** Instruktorning avtoshkola darsi uchun bron yaratadi. */
-async function createSchoolBooking(ip: any, rec: any, code: string) {
-  const start = new Date();
+async function createSchoolBooking(ip: any, rec: any, code: string, customer: any, nowMs: number, endMs: number) {
+  const start = new Date(nowMs);
   const minutes = Math.max(15, Math.min(600, Math.round(Number(rec.planned_minutes || 60))));
-  const end = new Date(start.getTime() + minutes * 60000);
-  const customer = await schoolCustomer({ ...rec, code });
+  const end = new Date(endMs);
 
   const note = `Avtoshkola${rec.school_name ? ' · ' + rec.school_name : ''}`
     + `${rec.group_name ? ' · ' + rec.group_name : ''} · chek ${code} · to‘lovsiz`;
@@ -758,6 +734,116 @@ async function startPaidLesson(o: { user: any; ip: any; tgId: number; found: Fou
 }
 
 /**
+ * AVTOSHKOLA CHEKI (AVS-12345) — avtodrom12 da «ishlatilgan» deb belgilanadi,
+ * shu yerda esa dars (bron) ochiladi. Pullik chek kabi: shu vaqtdagi bron
+ * to'sqinlik qilmaydi (25.12: instruktorlar «qabul qilmayapti» — bazadagi
+ * bandlik cheklovi dars yozishni to'sib, chek qaytarilayotgan edi).
+ */
+async function startSchoolLesson(o: { user: any; ip: any; tgId: number; code: string }): Promise<{ status: number; body: any }> {
+  const { user, ip, code } = o;
+  const fail = (status: number, error: string, extra: Record<string, unknown> = {}) => ({ status, body: { ok: false, error, ...extra } });
+  if (!schoolBridgeReady()) {
+    return fail(503, `Avtoshkola cheklari hali sozlanmagan (${schoolBridgeMissing()}). `
+      + 'Administrator: Boshqaruv → Sozlamalar → «Avtoshkola cheklari» bo‘limiga qarang.');
+  }
+  const [peek, activeRow] = await Promise.all([
+    verifySchoolReceipt(code),
+    supabaseRest<any[]>('bookings', {
+      query: `?instructor_id=eq.${q(String(ip.id))}&status=eq.in_progress&select=*&limit=1`,
+    }).then((r) => r?.[0] || null),
+  ]);
+  if (peek.status === 'cancelled') return fail(409, 'Bu chek bekor qilingan');
+  if (peek.status === 'scanned') {
+    const existing = await findSchoolBooking(code);
+    const mine = existing && String(existing.instructor_id) === String(ip.id);
+    /* «Boshlash» qayta bosildi (javob yetib kelmagan) — o'z darsi xato bermaydi */
+    if (mine && String(existing.status) === 'in_progress') {
+      return { status: 200, body: { ok: true, already_started: true, school_lesson: true, booking: shapeSchool(peek, code, existing), note: null, warning: null } };
+    }
+    return fail(409, mine ? 'Bu chek bo‘yicha darsingiz allaqachon o‘tgan'
+      : `Bu chek allaqachon ishlatilgan${peek.scanned_by_name ? ` (${peek.scanned_by_name})` : ''}`);
+  }
+
+  const nowMs = Date.now();
+  const mins = Math.max(15, Math.min(600, Math.round(Number(peek.planned_minutes || 60))));
+  /* Oldingi dars: vaqti tugagan bo'lsa — yopiladi, aks holda avval yakunlansin */
+  let active = activeRow;
+  if (active && Number.isFinite(Date.parse(active.end_at)) && Date.parse(active.end_at) <= nowMs) {
+    const at = new Date(nowMs).toISOString();
+    const closed = await supabaseRest<any[]>('bookings', {
+      method: 'PATCH', headers: { Prefer: 'return=representation' },
+      query: `?id=eq.${q(String(active.id))}&status=eq.in_progress`,
+      body: JSON.stringify({ status: 'completed', departed_at: at, updated_at: at }),
+    }).catch(() => [] as any[]);
+    if (closed?.length) active = null;
+  }
+  if (active) return fail(409, 'Avvalgi dars yakunlanmagan. Avval uni yakunlang, keyin yangisini boshlang.', { active_booking_id: active.id });
+
+  /* Chek ISHLATILADI — bir chek bir marta (avtodrom12 tranzaksiyasi) */
+  const insName = String(user?.full_name || '').trim() || null;
+  const { receipt: rec, note } = await redeemSchoolReceipt({
+    code, instructorName: insName, instructorRef: String(ip.id), vehiclePlate: ip.vehicle_plate || null,
+  });
+
+  let booking: any = null;
+  let warning: string | null = null;
+  try {
+    const customer = await schoolCustomer({ ...rec, code });
+    const winStart = new Date(nowMs).toISOString();
+    let endMs = nowMs + mins * 60000;
+    const rows = (await supabaseRest<any[]>('bookings', {
+      query: `?or=(instructor_id.eq.${q(String(ip.id))},customer_id.eq.${q(String(customer.id))})`
+        + `&status=not.in.(cancelled,rejected,in_progress)&start_at=lt.${q(new Date(endMs).toISOString())}&end_at=gt.${q(winStart)}`
+        + '&select=id,instructor_id,customer_id,status,start_at,end_at,departed_at,pickup_code&limit=50',
+    }).catch(() => [] as any[])) || [];
+    /* Keyingi bron saqlanadi: dars jadvalda u boshlanguncha turadi */
+    const later = rows.filter((r) => String(r.instructor_id || '') === String(ip.id) && String(r.customer_id || '') !== String(customer.id)
+      && ['pending', 'confirmed'].includes(String(r.status)) && Date.parse(r.start_at) >= nowMs + 60000);
+    let nextAt: number | null = null;
+    if (later.length) {
+      const first = Math.min(...later.map((r) => Date.parse(r.start_at)));
+      if (first < endMs) { nextAt = first; endMs = first; }
+    }
+    const now = rows.filter((r) => Date.parse(r.start_at) < endMs && Date.parse(r.end_at) > nowMs);
+    const freed = await freeSlotForScan(ip, { id: null, customer_id: customer.id }, now, nowMs, nowMs);
+    const hmT = (ms: number) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+    warning = [
+      freed.length ? `Shu vaqtdagi bron bo‘shatildi: ${freed.join(', ')}` : '',
+      nextAt ? `${hmT(nextAt)} da keyingi bron bor — u saqlandi. Bu darsni ${hmT(nextAt)} gacha tugating.` : '',
+    ].filter(Boolean).join(' · ') || null;
+    booking = await createSchoolBooking(ip, rec, code, customer, nowMs, endMs);
+  } catch (e: any) {
+    /* Bron yozilmadi — chekni QAYTARAMIZ, aks holda o'quvchining
+       tekin darsi yo'qolib ketadi va uni tiklab bo'lmaydi. */
+    const msg = String(e?.message || '');
+    console.error('[school-receipt] booking create failed:', msg);
+    const back = await releaseSchoolReceipt({ code, receiptId: rec.id, reason: 'Bron yozilmadi: ' + msg.slice(0, 120) });
+    const why = /no_instructor_overlap|instructor_overlap/i.test(msg)
+      ? 'Bu vaqtda sizda boshqa bron bor.'
+      : /no_customer_overlap|customer_overlap/i.test(msg)
+      ? 'Bu o‘quvchining shu vaqtda boshqa darsi bor.'
+      : /bookings_one_active_lesson/i.test(msg)
+      ? 'Avvalgi dars yakunlanmagan.'
+      : 'Dars yozilmadi.';
+    /* Texnik sababni ham qaytaramiz: bo'lmasa administrator
+       nimani tuzatishni bilmaydi va xato qayta-qayta takrorlanadi. */
+    return fail(409, why + (back
+      ? ' Chek saqlanib qoldi — muammo hal bo‘lgach qayta skanerlang.'
+      : ' Chekni qaytarib bo‘lmadi, administratorga ayting: ' + code), { detail: msg.slice(0, 300), code });
+  }
+
+  /* Chek urilgani — hisobot uchun (yozilmasa ham dars baribir
+     hisobotda: avtoshkola broni faqat chek urilganda yaratiladi). */
+  await recordScan({
+    booking, scannerUserId: user?.id ? String(user.id) : null, scannerTelegramId: o.tgId,
+    instructorId: String(ip.id), instructorName: insName, receiptCode: code, school: true,
+    minutes: Number(booking?.duration_minutes) || mins,
+  }).catch((e) => console.error('[school-receipt] attendance write failed:', e?.message || e));
+
+  return { status: 200, body: { ok: true, school_lesson: true, booking: shapeSchool(rec, code, booking), note: note || null, warning } };
+}
+
+/**
  * INSTRUKTOR BOTI: instruktor chekdagi 4 xonali raqamni (1234) yoki chek
  * kodini yozadi — chek o'zi uriladi va dars boshlanadi. Javob — bot matni.
  */
@@ -766,6 +852,22 @@ export async function startFromBot(user: any, ip: any, telegramId: number, raw: 
   const who = scannerProblem(user, ip);
   if (who) return `⚠️ ${who}`;
   const { code, short } = parseScanCode(raw);
+  /* Avtoshkola cheki: botga 5 xonali raqam (yoki AVS-12345) */
+  if (!short && isSchoolReceiptCode(code)) {
+    const r = await startSchoolLesson({ user, ip, tgId: telegramId, code }).catch((e: any) => ({ status: 400, body: { ok: false, error: e?.message || 'Dars boshlanmadi' } as any }));
+    if (!r.body.ok) {
+      console.warn('[bot] school scan start rejected:', JSON.stringify({ code, error: r.body.error }));
+      return `⚠️ ${esc(r.body.error)}`;
+    }
+    const b: any = r.body.booking;
+    return [
+      r.body.already_started ? '✅ Bu dars allaqachon boshlangan — vaqt ketmoqda' : '✅ Avtoshkola cheki urildi — dars boshlandi',
+      `👤 ${esc(b.customer?.full_name || 'O‘quvchi')}${b.school_name ? ` · ${esc([b.school_name, b.group_name].filter(Boolean).join(' · '))}` : ''}`,
+      `⏱ ${Number(b.duration_minutes) || 60} daqiqa`,
+      `🧾 ${code}`,
+      ...(r.body.warning ? [`⚠️ ${esc(r.body.warning)}`] : []),
+    ].join('\n');
+  }
   const found = await paidReceipt(code, short);
   if ('error' in found) return `⚠️ ${esc(found.error)}`;
   const r = await startPaidLesson({ user, ip, tgId: telegramId, found });
@@ -2417,80 +2519,10 @@ export async function registerCashierRoutes(
       const who = scannerProblem(user, ip);
       if (who) return reply.code(403).send({ ok: false, error: who });
 
-      /* AVTOSHKOLA CHEKI — avtodrom12 da "ishlatilgan" deb belgilanadi,
-         shu yerda esa bron ochiladi. Chek bir marta ishlaydi: redeem
-         tranzaksiya ichida, ikkinchi urinishda 409 qaytadi. */
       if (school) {
-        if (!schoolBridgeReady()) {
-          return reply.code(503).send({ ok: false,
-            error: `Avtoshkola cheklari hali sozlanmagan (${schoolBridgeMissing()}). `
-                 + 'Administrator: Boshqaruv → Sozlamalar → «Avtoshkola cheklari» bo‘limiga qarang.' });
-        }
-        const active = (await supabaseRest<any[]>('bookings', {
-          query: `?instructor_id=eq.${q(String(ip.id))}&status=eq.in_progress&select=id&limit=1`,
-        }))[0];
-        if (active) {
-          return reply.code(409).send({
-            ok: false,
-            error: 'Avvalgi dars yakunlanmagan. Avval uni yakunlang, keyin yangisini boshlang.',
-            active_booking_id: active.id,
-          });
-        }
-
-        /* Chekni ISHLATISHDAN OLDIN vaqt bo'shligini tekshiramiz.
-           Avval tekshirmasdan ishlatardik: instruktorning yaqin soatda
-           boshqa broni bo'lsa bron yozilmay, chek esa yonib ketardi. */
-        const peek = await verifySchoolReceipt(code);
-        const mins = Math.max(15, Math.min(600, Math.round(Number(peek.planned_minutes || 60))));
-        /* Boshqa broni bo'lsa ham chek uriladi — faqat eslatma */
-        const clash = await instructorBusyAt(String(ip.id), new Date(), mins);
-
-        const insName = String(user?.full_name || '').trim() || null;
-        const { receipt: rec, note } = await redeemSchoolReceipt({
-          code,
-          instructorName: insName,
-          instructorRef: String(ip.id),
-          vehiclePlate: ip.vehicle_plate || null,
-        });
-
-        let booking: any = null;
-        try {
-          booking = await createSchoolBooking(ip, rec, code);
-        } catch (e: any) {
-          /* Bron yozilmadi — chekni QAYTARAMIZ, aks holda o'quvchining
-             tekin darsi yo'qolib ketadi va uni tiklab bo'lmaydi. */
-          const msg = String(e?.message || '');
-          console.error('[school-receipt] booking create failed:', msg);
-          const back = await releaseSchoolReceipt({ code, receiptId: rec.id, reason: 'Bron yozilmadi: ' + msg.slice(0, 120) });
-          const why = /no_instructor_overlap|instructor_overlap/i.test(msg)
-            ? 'Bu vaqtda sizda boshqa bron bor.'
-            : /no_customer_overlap|customer_overlap/i.test(msg)
-            ? 'Bu o‘quvchining shu vaqtda boshqa darsi bor.'
-            : /bookings_one_active_lesson/i.test(msg)
-            ? 'Avvalgi dars yakunlanmagan.'
-            : 'Dars yozilmadi.';
-          /* Texnik sababni ham qaytaramiz: bo'lmasa administrator
-             nimani tuzatishni bilmaydi va xato qayta-qayta takrorlanadi. */
-          return reply.code(409).send({
-            ok: false,
-            error: why + (back
-              ? ' Chek saqlanib qoldi — muammo hal bo‘lgach qayta skanerlang.'
-              : ' Chekni qaytarib bo‘lmadi, administratorga ayting: ' + code),
-            detail: msg.slice(0, 300),
-            code,
-          });
-        }
-
-        /* Chek urilgani — hisobot uchun (yozilmasa ham dars baribir
-           hisobotda: avtoshkola broni faqat chek urilganda yaratiladi). */
-        await recordScan({
-          booking, scannerUserId: user?.id ? String(user.id) : null, scannerTelegramId: Number(tgUser.id),
-          instructorId: String(ip.id), instructorName: insName, receiptCode: code, school: true,
-          minutes: Number(booking?.duration_minutes) || mins,
-        }).catch((e) => console.error('[school-receipt] attendance write failed:', e?.message || e));
-
-        return { ok: true, school_lesson: true, booking: shapeSchool(rec, code, booking), note: note || null,
-          warning: clash ? clash.replace(/\. Avval uni yakunlang.*$/, '.') : null };
+        const r = await startSchoolLesson({ user, ip, tgId: Number(tgUser.id), code });
+        if (r.status !== 200) request.log.warn({ scan: { code, scanner: ip?.id || null, http: r.status, error: r.body?.error } }, 'school scan start rejected');
+        return reply.code(r.status).send(r.body);
       }
 
       if (!found || 'error' in found) return reply.code(found?.status ?? 404).send({ ok: false, error: found?.error || 'To‘langan chek topilmadi' });

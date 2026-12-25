@@ -405,9 +405,10 @@ export async function handleInstructorSheetMessage(token: string, chatId: number
   const today = tashkentYmdOf(Date.now());
 
   /* CHEK RAQAMI: chekdagi 4 xonali raqam (1234) yoki to'liq chek kodi
-     (AVD-…) yozilsa — chek o'zi uriladi va dars boshlanadi */
+     (AVD-…) yozilsa — chek o'zi uriladi va dars boshlanadi.
+     Avtoshkola chekida — 5 xonali raqam yoki AVS-12345 */
   const plain = String(text || '').trim();
-  if (/^\d{4}$/.test(plain) || /^AVD-\d{6}-[0-9A-Z]{5}$/i.test(plain)) {
+  if (/^\d{4,5}$/.test(plain) || /^AVS-\d{5}$/i.test(plain) || /^AVD-\d{6}-[0-9A-Z]{5}$/i.test(plain)) {
     const { startFromBot } = await import('./cashier-routes.js');
     await send(token, chatId, await startFromBot(user, prof, telegramId, plain));
     return true;
