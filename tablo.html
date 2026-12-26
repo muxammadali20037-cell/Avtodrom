@@ -42,6 +42,10 @@ h2 .n{font-size:.8em;color:var(--muted);font-weight:600}
 .card .top{display:flex;align-items:flex-start;gap:8px}
 .card .ins{font-size:clamp(19px,1.6vw,24px);font-weight:800;line-height:1.2;flex:1;min-width:0;overflow-wrap:anywhere}
 .tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:8px;background:var(--panel2);color:var(--muted);white-space:nowrap}
+.tag.am{background:var(--bluebg);color:var(--blue)}
+.done{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.done div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.done b{color:var(--text)}
 .timer{font-size:clamp(52px,5.4vw,84px);font-weight:800;line-height:1;letter-spacing:-.02em;color:var(--green)}
 .tlab{font-size:14px;color:var(--muted);margin-top:-2px}
 .bar{height:7px;border-radius:9px;background:var(--panel2);overflow:hidden;margin:4px 0 2px}
@@ -168,6 +172,29 @@ function lessonCard(l) {
   </div>`;
 }
 
+/* AVTOMAKTAB — boshqa tizimdan keladi (server orqali) */
+function schoolCard(l) {
+  return `<div class="card" data-end="${esc(l.ends_at || '')}" data-min="${Number(l.minutes) || 60}">
+    <div class="top"><div class="ins">${esc(l.instructor || 'Instruktor')}</div><span class="tag am">Avtomaktab</span></div>
+    <div class="timer num">--:--</div><div class="tlab">qoldi</div>
+    <div class="bar"><i></i></div>
+    <div class="who">👤 <b>${esc(l.student || 'O‘quvchi')}</b>${l.check_number ? ` · 🧾 <b class="num">${esc(l.check_number)}</b>` : ''} · ${esc(durText(l.minutes))}</div>
+    <div class="who">${[l.school, l.group, l.car_plate].filter(Boolean).map(esc).join(' · ')}</div>
+    <div class="times num">
+      <span>Boshlandi<b>${hm(l.started_at)}</b></span>
+      <span>Tugaydi<b>${hm(l.ends_at)}</b></span>
+    </div>
+  </div>`;
+}
+function schoolHtml(s) {
+  if (!s?.on) return '';
+  const head = `<h2>🎓 Avtomaktab darslari <span class="n">${s.ok ? s.lessons.length : ''}</span></h2>`;
+  if (!s.ok) return `<section>${head}<div class="empty">Avtomaktab ma’lumoti hozircha kelmayapti</div></section>`;
+  return `<section>${head}
+    ${s.lessons.length ? `<div class="grid">${s.lessons.map(schoolCard).join('')}</div>` : '<div class="empty">Hozir avtomaktab darsi yo‘q</div>'}
+    ${s.done.length ? `<div class="done"><span class="tlab">Bugun tugagan: ${s.done.length}</span>${s.done.map((l) => `<div><span class="num">${hm(l.started_at)}–${hm(l.ends_at)}</span> · <b>${esc(l.instructor || 'Instruktor')}</b> · ${esc(l.student || 'O‘quvchi')}${l.check_number ? ` · 🧾 ${esc(l.check_number)}` : ''}</div>`).join('')}</div>` : ''}</section>`;
+}
+
 function insState(i) {
   switch (i.state) {
     case 'lesson': return `Darsda · <span class="num" data-left="${esc(i.ends_at)}"></span>`;
@@ -184,7 +211,8 @@ function insState(i) {
 
 function render() {
   const d = D; if (!d) return;
-  $('chips').innerHTML = chipsHtml(d.counts);
+  $('chips').innerHTML = chipsHtml(d.counts)
+    + (d.school?.on && d.school.ok ? `<span class="chip b"><b class="num">${d.school.lessons.length}</b>avtomaktab</span>` : '');
   const due = d.instructors.filter((i) => i.state === 'due');
   const nowMs = now();
   const waitRow = (w) => {
@@ -206,6 +234,7 @@ function render() {
   $('app').innerHTML = `
     <section><h2>🚗 Darsda — chek urilgan <span class="n">${d.lessons.length}</span></h2>
       ${d.lessons.length ? `<div class="grid">${d.lessons.map(lessonCard).join('')}</div>` : '<div class="empty">Hozir hech kim darsda emas</div>'}</section>
+    ${schoolHtml(d.school)}
     ${due.length ? `<section><h2>⏳ Broni boshlangan — chek urilmagan <span class="n">${due.length}</span></h2>
       <div class="due">${due.map((i) => `<div class="dcard"><b>${esc(i.name)}</b>
         <span class="big num">${hm(i.due?.start)}</span> <small>bron vaqti · ${i.due?.start ? `<span data-since="${esc(i.due.start)}">${ago(nowMs - Date.parse(i.due.start))}</span> o‘tdi` : ''}</small>

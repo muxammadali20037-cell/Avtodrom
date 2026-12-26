@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { makeHarness, type Harness } from './harness.js';
 import { hashPassword } from '../backend/src/staff-auth.js';
+import { resetSchoolCache } from '../backend/src/school-lessons.js';
 
 let h: Harness;
 let admin = '', operator = '';
@@ -121,5 +122,54 @@ describe('Ma’lumot', () => {
     const r = await tablo(k);
     expect(r.body.waiting.map((w: any) => w.short)).toEqual(['9012']);
     expect(r.body.lessons.map((l: any) => [l.instructor.name, l.short, l.left_sec])).toEqual([['Aziz Karimov', '1234', 2400], ['Bobur Aliyev', '5678', 3300]]);
+  });
+});
+
+describe('Avtomaktab darslari (tashqi API)', () => {
+  const KEY = 'maxfiy-kalit-123';
+  let base: typeof fetch;
+  const lesson = (id: string, extra: any = {}) => ({ id, school: 'Index', instructor: 'Sardor', car_plate: '01A111AA', student: 'Vali', group: 'G-1',
+    check_number: 'AVS-1', minutes: 60, started_at: at('10:00'), ends_at: at('11:00'), left_sec: 2400, active: true, phone: '+998901234567', ...extra });
+  const seen: Array<{ url: string; key: any }> = [];
+  const api = (handler: (url: string) => any) => {
+    globalThis.fetch = (async (u: any, o: any) => {
+      if (!String(u).startsWith('https://am.test/')) return base(u, o);
+      seen.push({ url: String(u), key: o?.headers?.['X-Api-Key'] });
+      const body = handler(String(u));
+      return { ok: true, status: 200, json: async () => body } as any;
+    }) as any;
+  };
+  beforeEach(() => {
+    base = globalThis.fetch; seen.length = 0; resetSchoolCache();
+    process.env.INSTRUKTOR_API_URL = 'https://am.test/lessons'; process.env.INSTRUKTOR_API_KEY = KEY;
+  });
+  afterEach(() => { globalThis.fetch = base; delete process.env.INSTRUKTOR_API_URL; delete process.env.INSTRUKTOR_API_KEY; });
+
+  it('hozirgi va tugagan darslar alohida keladi; kalit va ortiqcha maydonlar chiqmaydi', async () => {
+    api((url) => ({ ok: true, lessons: url.includes('date=') ? [lesson('a'), lesson('old', { active: false })] : [lesson('a')] }));
+    const r = await tablo(await tabloK());
+    expect(r.body.school).toMatchObject({ on: true, ok: true });
+    expect(r.body.school.lessons.map((l: any) => l.id)).toEqual(['a']);
+    expect(r.body.school.done.map((l: any) => l.id)).toEqual(['old']);
+    expect(seen.map((s) => s.key)).toEqual([KEY, KEY]);
+    expect(seen.some((s) => s.url.endsWith(`?date=${D}`))).toBe(true);
+    expect(JSON.stringify(r.body)).not.toContain(KEY);
+    expect(JSON.stringify(r.body)).not.toContain('+998901234567');
+  });
+
+  it('API javob bermasa — tablo baribir ishlaydi', async () => {
+    api(() => { throw new Error('tarmoq'); });
+    const r = await tablo(await tabloK());
+    expect(r.status).toBe(200);
+    expect(r.body.lessons).toHaveLength(1);
+    expect(r.body.school).toMatchObject({ on: true, ok: false, lessons: [] });
+  });
+
+  it('sozlanmagan bo‘lsa — so‘rov yuborilmaydi', async () => {
+    delete process.env.INSTRUKTOR_API_KEY;
+    api(() => ({ ok: true, lessons: [] }));
+    const r = await tablo(await tabloK());
+    expect(r.body.school).toMatchObject({ on: false });
+    expect(seen).toHaveLength(0);
   });
 });

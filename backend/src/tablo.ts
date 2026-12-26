@@ -5,6 +5,7 @@ import { selectIn } from './rest-chunks.js';
 import { controlData, checkControlToken } from './control-view.js';
 import { tashkentYmdOf } from './instructor-schedule.js';
 import { lessonMinutes } from './lesson-math.js';
+import { schoolLessons } from './school-lessons.js';
 
 /**
  * JONLI TABLO — /tablo?k=<kalit> (rahbar so'rovi, 21.12)
@@ -23,6 +24,9 @@ import { lessonMinutes } from './lesson-math.js';
  *   GET  /api/tablo?k=               — ma'lumot
  *   GET  /api/admin/tablo-link       — administrator va kassa: havola (yo'q bo'lsa yaratiladi)
  *   POST /api/admin/tablo-link {reset: true} — faqat administrator: yangi havola, eskisi yopiladi
+ *
+ * AVTOMAKTAB darslari (26.12) tashqi API'dan alohida bo'lim bo'lib chiqadi
+ * (school-lessons.ts); API ishlamasa qolgan tablo o'zgarmaydi.
  *
  * Token: admin_settings → `tablo_link` = { token, at, by }.
  */
@@ -224,7 +228,9 @@ export async function registerTabloRoutes(app: FastifyInstance, deps: Deps) {
         ok = !!me && (me.role === 'admin' || me.role === 'operator');
       }
       if (!ok) return reply.code(403).send({ ok: false, error: 'Havola eskirgan yoki noto‘g‘ri. Admin paneldan «Jonli tablo» havolasini oling.' });
-      return await tabloData();
+      const nowMs = Date.now();
+      const [data, school] = await Promise.all([tabloData(nowMs), schoolLessons(tashkentYmdOf(nowMs), nowMs)]);
+      return { ...data, school };
     } catch (e: any) {
       return reply.code(500).send({ ok: false, error: e?.message || 'Ma’lumot yuklanmadi' });
     }
